@@ -394,9 +394,9 @@ function renderTimes(){
   $('times').textContent = bpm>0 ? `1Beat ${(60/bpm).toFixed(2)}s ／ 1Bar ${(60/bpm*bpb).toFixed(2)}s ／ 8Bars ${(60/bpm*bpb*8).toFixed(2)}s` : 'BPMを入れると1拍・1小節・8小節の秒数が出ます';
 }
 const HINTS={
-  q:'拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。',
+  q:'拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
   text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
-  pen:'箱譜と上の欄に、手書きのまま書けます。上の「ぐるぐる消し」がオンのときは、書いた線の上を何度もこするとその線が消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
+  pen:'箱譜と上の欄に、手書きのまま書けます。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
   erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
 };
 function renderMode(){
@@ -418,7 +418,7 @@ function renderMode(){
   document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked && b.dataset.mode!=='pen' && b.dataset.mode!=='erase');
   const lb=$('lockBtn'); lb.classList.toggle('on',locked); lb.textContent=locked?'🔒 ロック中':'🔓 ロック'; lb.setAttribute('aria-pressed',locked);
   $('sortBtn').style.display=(locked||drawing)?'none':'';  /* 手書き中は、2段目に収まるように隠す */
-  $('scratchGrp').style.display=mode==='pen'?'flex':'none';
+  $('scratchGrp').style.display=(mode==='pen'||(mode==='q' && !locked))?'flex':'none';
   if(locked) $('hint').textContent='ロック中です。手書きを書く・消すことだけできます。小節・Q・セクション名・上の欄の文字・曲は変わりません。もう一度「ロック中」を押すと解除します。';
   $('wrap').classList.toggle('texting',mode==='text');
 }
@@ -630,7 +630,10 @@ let gesture=null, lastPT='mouse';
 
 /* touchmove も止める：iPadは touchstart だけだと、ペンの線が途中で打ち切られることがある */
 ['touchstart','touchmove'].forEach(type=>sc.addEventListener(type,e=>{
-  if(mode!=='pen' && mode!=='erase') return;
+  if(mode==='q'){
+    if(!scratchErase) return;
+    if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
+  }else if(mode!=='pen' && mode!=='erase') return;
   if([...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
 },{passive:false}));
 
@@ -649,17 +652,21 @@ sc.addEventListener('pointerdown',e=>{
   }
   const cueEl=e.target.closest('.cue');
   if(cueEl && mode==='q'){
-    gesture={type:'cue',pid:e.pointerId,cueId:cueEl.dataset.cue,el:cueEl,rowEl:cueEl.closest('.row'),sx:e.clientX,sy:e.clientY,moved:false,to:null};
+    gesture={type:'cue',pid:e.pointerId,cueId:cueEl.dataset.cue,el:cueEl,rowEl:cueEl.closest('.row'),sx:e.clientX,sy:e.clientY,moved:false,to:null,pt:e.pointerType,path:[p.x,p.y],home:cueEl.style.left};
     try{ cueEl.setPointerCapture(e.pointerId); }catch(_){}
     return;
   }
   if(e.target.closest('button')) return;
   const rowEl=e.target.closest('.row'); if(!rowEl) return;
-  if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false};
+  if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
 });
 sc.addEventListener('pointermove',e=>{
   if(!gesture || e.pointerId!==gesture.pid) return;
   const G=gesture;
+  if(G.path){
+    const evs=e.getCoalescedEvents?e.getCoalescedEvents():[]; if(!evs.length) evs.push(e);
+    for(const ev of evs){ const p=pt(ev); G.path.push(p.x,p.y); }
+  }
   if(G.type==='pen'){
     const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e]; if(!evs.length) evs.push(e);
     for(const ev of evs){
@@ -670,19 +677,30 @@ sc.addEventListener('pointermove',e=>{
   }else if(G.type==='erase'){ const p=pt(e); eraseAt({x:G.lx,y:G.ly},p); eraseCues({x:G.lx,y:G.ly},p); eraseSections({x:G.lx,y:G.ly},p); G.lx=p.x; G.ly=p.y; }
   else if(G.type==='cue'){
     if(!G.moved && Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>6){ G.moved=true; G.el.classList.add('drag'); }
-    if(G.moved){ const t=snapQ(rowOf(G.rowEl),pt(e).x); if(t){ G.to=t; G.el.style.left=t.px+'px'; } }
+    /* ぐるぐるし始めたら（往復しているので）丸は動かさない */
+    if(G.moved && canScratch(G) && scratchShape(G.path,0,1)){ G.el.style.left=G.home; G.el.classList.remove('drag'); }
+    else if(G.moved){ const t=snapQ(rowOf(G.rowEl),pt(e).x); if(t){ G.to=t; G.el.style.left=t.px+'px'; } }
   }else if(G.type==='tapq'){ if(Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>10) G.dead=true; }
 
 });
 function endGesture(e,cancel){
   if(!gesture || e.pointerId!==gesture.pid) return;
   const G=gesture; gesture=null; const s=song(); clearLive();
+  if(G.path && canScratch(G)){
+    if(G.home) G.el.style.left=G.home;
+    const shape=scratchShape(G.path,0,1), cues=shape && scratchedCues(shape);
+    if(cues && cues.size){
+      pushUndo(); removeCues(cues); saveSong();
+      if(deferred){ deferred=false; renderAll(); }
+      return;
+    }
+  }
   if(G.type==='pen'){
     if(!cancel){ const p=pt(e); if(Math.hypot(p.x-G.lx,p.y-G.ly)>=0.2) G.p.push(r1(p.x),r1(p.y-G.top)); }
     /* ペンの線は、iPadに操作を打ち切られても捨てない */
     else if(G.pt==='pen' && G.p.length>=8) cancel=false;
     const hits=!cancel && scratchErase ? scratchHits(G.p,G.row,rowTops()) : null;
-    if(!cancel){ pushUndo(); if(hits) removeStrokes(hits); else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:2.2,p:G.p}); saveInk(); }
+    if(!cancel){ pushUndo(); if(hits) applyScratch(hits); else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:2.2,p:G.p}); saveInk(); }
     drawInk();
     if(!cancel){ const before=s.rows.length; pad(s); if(s.rows.length!==before) saveSong(); if(hits || s.rows.length!==before || inkInSec(G.row)) renderRows(); }
   }else if(G.type==='erase'){ if(G.did){ saveInk(); if(G.cued||G.sec) saveSong(); renderRows(); if(G.sec) textAfterErase(); else backFromErase(); } }
@@ -701,6 +719,8 @@ function endGesture(e,cancel){
 sc.addEventListener('pointerup',e=>endGesture(e,false));
 sc.addEventListener('pointercancel',e=>endGesture(e,true));
 
+/* 「Qを置く」のぐるぐる消しはペン（とマウス）だけ。指の動きはスクロールに使う */
+function canScratch(G){ return scratchErase && (G.pt==='pen' || G.pt==='mouse'); }
 function addCue(rowEl,x){
   const row=rowOf(rowEl); const t=snapQ(row,x); if(!t) return;
   const same=row.cues.find(c=>c.barId===t.bar.id && c.beat===t.beat);
@@ -771,9 +791,12 @@ function distSS(a,b,cx,cy,dx,dy){
 }
 /* ペンのまま「ぐるぐる」して消す（iPadの手書き変換と同じ感覚）。
    何度も往復する線が、すでにある手書きの上を通ったときだけ消す。当たる線がなければ、ふつうの書き込みとして残す。
-   p は今書いた線、rid はその段（欄）、tops は段ごとの縦位置、u は座標の大きさの比。戻り値は消す線（なければ null） */
-function scratchHits(p,rid,tops,u=1){
-  const top=tops[rid]; if(top==null || p.length<12) return null;
+   Qの丸も、その上を往復したら消す（ロック中は消さない）。
+   p は今書いた線、rid はその段（欄）、tops は段ごとの縦位置、u は座標の大きさの比。戻り値は消す {strokes, cues}（なければ null） */
+const side=(ax,ay,bx,by,cx,cy)=>(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+/* 往復する「ぐるぐる」の形なら、通った点と範囲を返す。そうでなければ null */
+function scratchShape(p,top,u){
+  if(p.length<12) return null;
   /* 向きが何回切り返したか（小さな手ぶれは数えない） */
   const turns=o=>{ let dir=0, ext=p[o], n=0;
     for(let i=o;i<p.length;i+=2){ const v=p[i];
@@ -789,7 +812,26 @@ function scratchHits(p,rid,tops,u=1){
     x1=Math.min(x1,a.x); x2=Math.max(x2,a.x); y1=Math.min(y1,a.y); y2=Math.max(y2,a.y);
   }
   const size=Math.hypot(x2-x1,y2-y1); if(size<10*u || len<size*2.5) return null;
-  const side=(ax,ay,bx,by,cx,cy)=>(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+  return {me,x1,x2,y1,y2};
+}
+/* ぐるぐるがQの丸の上を通ったか：丸の真ん中を通る横か縦の線を、3回以上横切る */
+function scratchedCues({me,x1,x2,y1,y2}){
+  const cues=new Set(); if(locked) return cues;
+  document.querySelectorAll('.cue').forEach(el=>{
+    const cx=parseFloat(el.style.left), cy=el.closest('.row').offsetTop+CUE_Y, R=15;
+    if(cx<x1 || cx>x2 || cy<y1-6 || cy>y2+6) return;
+    const count=(ax,ay,bx,by)=>{ let n=0;
+      for(let j=1;j<me.length;j++){ const a=me[j-1], b=me[j];
+        if(side(ax,ay,bx,by,a.x,a.y)*side(ax,ay,bx,by,b.x,b.y)<0 && side(a.x,a.y,b.x,b.y,ax,ay)*side(a.x,a.y,b.x,b.y,bx,by)<0) n++; }
+      return n; };
+    if(count(cx-R,cy,cx+R,cy)>=3 || count(cx,cy-R,cx,cy+R)>=3) cues.add(el.dataset.cue);
+  });
+  return cues;
+}
+function scratchHits(p,rid,tops,u=1){
+  const top=tops[rid]; if(top==null) return null;
+  const shape=scratchShape(p,top,u); if(!shape) return null;
+  const {me,x1,x2,y1,y2}=shape;
   const hit=[], near=[];
   inkOf(currentId).strokes.forEach(k=>{
     const t=tops[k.r]; if(t==null) return;
@@ -810,9 +852,14 @@ function scratchHits(p,rid,tops,u=1){
     if(cross>=3 || (cross>=1 && frac>=0.7)) hit.push(k);
     else if(frac>=0.9) near.push(k);  /* 点などの短い線は、ほかの線を消すときに一緒に */
   });
-  return hit.length ? new Set([...hit,...near]) : null;
+  const cues=rid.startsWith('memo-') ? new Set() : scratchedCues(shape);
+  if(!hit.length && !cues.size) return null;
+  return {strokes:new Set(hit.length?[...hit,...near]:[]), cues};
 }
-function removeStrokes(set){ const d=inkOf(currentId); d.strokes=d.strokes.filter(k=>!set.has(k)); }
+function applyScratch(h){
+  const d=inkOf(currentId); d.strokes=d.strokes.filter(k=>!h.strokes.has(k));
+  if(h.cues.size){ removeCues(h.cues); saveSong(); }
+}
 /* a→b は消しゴムが前回の位置から今の位置まで通った線 */
 function eraseAt(a,b,tops=rowTops(),R=12){
   const st=inkOf(currentId).strokes;
@@ -868,7 +915,7 @@ memoCanvases.forEach(c=>{
     gesture=null;
     if(!G.erase){ if(!cancel){
       const hits=scratchErase ? scratchHits(G.p,rid,{[rid]:0},2.2) : null;
-      pushUndo(); if(hits) removeStrokes(hits); else inkOf(currentId).strokes.push({r:rid,c:penColor,w:2.2,p:G.p}); saveInk(); } }
+      pushUndo(); if(hits) applyScratch(hits); else inkOf(currentId).strokes.push({r:rid,c:penColor,w:2.2,p:G.p}); saveInk(); } }
     else if(G.did){ saveInk(); backFromErase(); }
     else if(!cancel && !locked && song()[key]){ pushUndo(); song()[key]=''; saveSong(); $('f_'+key).value=''; renderTabs(); renderTimes(); if(key==='beatsPerBar') renderRows(); backFromErase(); } // 線に当たらなければ（タップでもなぞりでも）文字を空に
     drawInk(); drawMemo(c);
