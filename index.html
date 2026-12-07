@@ -175,6 +175,13 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .btn{min-height:48px;border:0;border-radius:12px;padding:0 18px;font-size:16px;cursor:pointer;background:var(--soft)}
 .btn.main{background:#111;color:#fff;margin-left:auto}
+/* 保存の警告とお知らせ。画面がずれないように下に重ねて出す */
+#notice{position:fixed;left:8px;right:8px;bottom:8px;z-index:35;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-radius:12px;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+#notice span{flex:1 1 220px}
+#notice button{min-height:44px;padding:0 14px;border-radius:9px;border:0;background:#fff;color:#111;font-weight:700;cursor:pointer}
+#notice.danger{background:#a1260f;color:#fff}
+#notice.remind{background:#ffe9a6;color:#111}
+#notice.remind button{background:#111;color:#fff}
 .btn.warn{background:#fde8e4;color:#a1260f}
 .sheet textarea{width:100%;height:160px;font:12px/1.4 ui-monospace,monospace;border:1px solid #c9cdd4;border-radius:10px;padding:8px}
 </style>
@@ -492,18 +499,177 @@ function drawInk(){
 }
 
 /* ───────── 保存（端末＋クラウド） ───────── */
-let lsTimer=null;
-function saveLocal(){ clearTimeout(lsTimer); lsTimer=setTimeout(()=>{ try{ localStorage.setItem(LS_KEY,JSON.stringify({songs,ink,currentId})); }catch(e){} },300); }
-function loadLocal(){
-  try{ const d=JSON.parse(localStorage.getItem(LS_KEY)); if(d && Array.isArray(d.songs) && d.songs.length){ songs=d.songs; ink=d.ink||{}; Object.values(ink).forEach(upInk); currentId=d.currentId; } }catch(e){}
+/* 端末の保存は2か所：容量の大きい IndexedDB と、閉じる瞬間にも書ける localStorage。開くときは新しい方を使う。
+   どちらにも書けないときは画面に警告を出す。読めないデータは上書きしない。 */
+const REV_KEY='hakofu-rev', BACKUP_KEY='hakofu-backup-at', SNOOZE_KEY='hakofu-backup-snooze';
+const BK_MAX=25, BK_EVERY=10*60*1000, REMIND=3*24*60*60*1000;
+const INST=uid();
+let idb=null, lsTimer=null, unsaved=false, writing=Promise.resolve(), saveBlocked=false, lastSnap=0, lastSnapJson='';
+const pending={};  /* クラウドにまだ送れていない変更（キー→直した時刻）。閉じても覚えておく */
+const lsGet=k=>{ try{ return localStorage.getItem(k); }catch(e){ return null; } };
+const lsSet=(k,v)=>{ try{ localStorage.setItem(k,v); return true; }catch(e){ return false; } };
+function openDB(){
+  return new Promise(res=>{
+    try{
+      const r=indexedDB.open('hakofu',1);
+      r.onupgradeneeded=()=>r.result.createObjectStore('kv');
+      r.onsuccess=()=>res(r.result); r.onerror=r.onblocked=()=>res(null);
+      setTimeout(()=>res(null),4000);
+    }catch(e){ res(null); }
+  });
+}
+function tx(mode,fn){
+  return new Promise((res,rej)=>{
+    try{
+      const t=idb.transaction('kv',mode), r=fn(t.objectStore('kv'));
+      t.oncomplete=()=>res(r?.result); t.onerror=t.onabort=()=>rej(t.error);
+    }catch(e){ rej(e); }
+  });
+}
+function notice(kind,html,buttons){
+  let n=$('notice');
+  if(!n){ n=document.createElement('div'); n.id='notice'; n.setAttribute('role','alert'); document.body.appendChild(n); }
+  n.className=kind; n.innerHTML=`<span>${html}</span>`;
+  buttons.forEach(([label,fn])=>{ const b=document.createElement('button'); b.textContent=label; b.onclick=fn; n.appendChild(b); });
+}
+function closeNotice(kind){ const n=$('notice'); if(n && (!kind || n.className===kind)) n.remove(); }
+function saveResult(ok){
+  if(ok) closeNotice('danger');
+  else notice('danger','<b>保存できていません。</b>このまま閉じると消えます。今すぐ控えのファイルを保存してください。',[['控えを保存',()=>openSave(false)]]);
+}
+function writeNow(){
+  clearTimeout(lsTimer); lsTimer=null;
+  if(saveBlocked) return;
+  unsaved=false;
+  const json=JSON.stringify({songs,ink,currentId,pending,savedAt:Date.now()});
+  const lsOk=lsSet(LS_KEY,json);
+  const signal=()=>lsSet(REV_KEY,INST+':'+Date.now());
+  if(!idb){ saveResult(lsOk); if(lsOk) signal(); return; }
+  writing=writing.then(()=>tx('readwrite',st=>st.put(json,'data'))).then(
+    ()=>{ saveResult(true); signal(); },
+    ()=>{ saveResult(lsOk); });
+}
+function saveLocal(){
+  unsaved=true; clearTimeout(lsTimer); lsTimer=setTimeout(writeNow,300);
+  if(Date.now()-lastSnap>BK_EVERY) snapshot('作業中');
+}
+/* アプリを閉じる・切り替える瞬間に、待たずに保存する */
+addEventListener('pagehide',()=>{ if(unsaved) writeNow(); });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'){ if(unsaved) writeNow(); } else checkBackup(); });
+
+async function readData(){
+  const raws=[]; let broken=false;
+  try{ if(idb) raws.push(await tx('readonly',st=>st.get('data'))); }catch(e){ broken=true; }
+  raws.push(lsGet(LS_KEY));
+  const found=[];
+  raws.forEach(raw=>{ if(raw==null) return; try{ const d=JSON.parse(raw); if(d && Array.isArray(d.songs)){ if(d.songs.length) found.push(d); } else broken=true; }catch(e){ broken=true; } });
+  found.sort((x,y)=>(y.savedAt||0)-(x.savedAt||0));
+  return {data:found[0]||null, broken, raws};
+}
+function takeData(d){
+  songs=d.songs; ink=d.ink||{}; Object.values(ink).forEach(upInk);
+  Object.keys(pending).forEach(k=>delete pending[k]); Object.assign(pending,d.pending||{});
+  if(!songs.some(s=>s.id===currentId)) currentId=d.currentId;
+}
+async function loadLocal(){
+  idb=await openDB();
+  const {data,broken,raws}=await readData();
+  if(data) takeData(data);
+  else if(broken){
+    saveBlocked=true;
+    notice('danger','<b>保存データを読めませんでした。</b>上書きしないように、保存を止めています。',[['新しく始める',async()=>{
+      try{ if(idb) await tx('readwrite',st=>st.put(raws,'broken')); }catch(e){}
+      saveBlocked=false; closeNotice('danger'); writeNow();
+    }]]);
+  }
   if(!songs.length){ songs=[newSong()]; }
   if(!songs.some(s=>s.id===currentId)) currentId=songs[0].id;
+  try{
+    const keys=await historyKeys();
+    if(keys.length){ const last=await tx('readonly',st=>st.get(keys[0])); lastSnapJson=last?.json||''; }
+  }catch(e){}
 }
+/* 同じ版を別の画面でも開いていたら、向こうで保存した内容を取り込む（古い内容で上書きしないように） */
+addEventListener('storage',async e=>{
+  if(e.key!==REV_KEY || !e.newValue || e.newValue.startsWith(INST) || unsaved || gesture) return;
+  const {data}=await readData(); if(!data || unsaved || gesture) return;
+  takeData(data); if(!songs.some(s=>s.id===currentId)) currentId=songs[0].id;
+  undoStack=[]; if(!sheetOpen) renderAll(); else deferred=true;
+});
+
+/* ───────── 前の状態（端末の中に残す控え） ───────── */
+async function historyKeys(){
+  if(!idb) return [];
+  return (await tx('readonly',st=>st.getAllKeys())).filter(k=>String(k).startsWith('bk:')).sort().reverse();
+}
+async function snapshot(label){
+  if(!idb || saveBlocked || !songs.some(songHasContent)) return;
+  const json=JSON.stringify({songs,ink});  /* 消す前に呼ぶので、ここで先に写し取る */
+  lastSnap=Date.now(); if(json===lastSnapJson) return; lastSnapJson=json;
+  const t=lastSnap;
+  try{
+    await tx('readwrite',st=>st.put({label,json,t},'bk:'+t));
+    const old=(await historyKeys()).slice(BK_MAX);
+    if(old.length) await tx('readwrite',st=>{ old.forEach(k=>st.delete(k)); });
+  }catch(e){}
+}
+const stamp=t=>{ const d=new Date(t); return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
+async function openHistory(){
+  let list=[];
+  try{ for(const k of await historyKeys()){ const v=await tx('readonly',st=>st.get(k)); if(v) list.push(v); } }catch(e){}
+  openSheet(`<h3>前の状態から取り戻す</h3>
+    <p style="font-size:13px;color:#5a6170;margin:0 0 8px">${list.length?'時刻を選ぶと、その時の曲を「別の曲」として追加します。今の曲は上書きしません。':'この端末には、まだ前の状態がありません。'}</p>
+    <div class="acts showlist" style="flex-direction:column;align-items:stretch">
+      ${list.map((v,i)=>`<button class="btn" data-h="${i}">${stamp(v.t)}　${esc(v.label)}</button>`).join('')}
+      <button class="btn" id="hsClose">閉じる</button></div>`,
+  el=>{
+    el.querySelector('#hsClose').onclick=()=>closeSheet(false);
+    el.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>openSnapshot(list[+b.dataset.h]));
+  });
+}
+function openSnapshot(v){
+  let d; try{ d=JSON.parse(v.json); }catch(e){ return; }
+  openSheet(`<h3>${stamp(v.t)} の曲</h3>
+    <div class="acts showlist" style="flex-direction:column;align-items:stretch">
+      <button class="btn" data-n="all">全部（${d.songs.length}曲）を取り戻す</button>
+      ${d.songs.map((x,i)=>`<button class="btn" data-n="${i}">${esc(showLabel(showOf(x)))}　M${esc(x.mNo||'?')} ${esc(x.title)||'(無題)'}</button>`).join('')}
+      <button class="btn" id="hsClose">やめる</button></div>`,
+  el=>{
+    el.querySelector('#hsClose').onclick=()=>closeSheet(false);
+    el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>restore(b.dataset.n==='all'?d.songs:[d.songs[+b.dataset.n]],d.ink||{},v.t));
+  });
+}
+function restore(list,fromInk,t){
+  if(locked) return;
+  const name='復元 '+stamp(t);
+  const added=list.map(x=>{
+    const c=clone(x), map={}; c.id=uid(); c.show=name;
+    c.rows.forEach(r=>{ const o=r.id; r.id=uid(); map[o]=r.id; });
+    const d=upInk(clone(fromInk[x.id]||{strokes:[],v:2}));
+    d.strokes=d.strokes.map(k=>({...k,r:map[k.r]||k.r}));
+    ink[c.id]=d; songs.push(c); return c;
+  });
+  added.forEach(c=>{ touch('song',c.id); touch('ink',c.id); }); touch('meta','x');
+  currentId=added[0].id; closeSheet(false); renderAll();
+}
+
+/* ───────── 控えのファイルを取り忘れないように ───────── */
+function checkBackup(){
+  /* ロック中（本番中など）は出さない */
+  if(locked || !songs.length || !songs.some(songHasContent)) return;
+  let at=+lsGet(BACKUP_KEY);
+  if(!at){ at=Date.now(); lsSet(BACKUP_KEY,String(at)); return; }  /* 使い始めから数える */
+  if(Date.now()-at<REMIND || Date.now()<+lsGet(SNOOZE_KEY) || $('notice')) return;
+  notice('remind',`控えのファイルを ${Math.floor((Date.now()-at)/86400000)}日 取っていません。`,[
+    ['控えを保存',()=>{ closeNotice('remind'); openSave(false); }],
+    ['あとで',()=>{ lsSet(SNOOZE_KEY,String(Date.now()+86400000)); closeNotice('remind'); }]]);
+}
+
 const cloud={col:null, dirty:new Set(), busy:new Set(), pre:new Set(), timer:null, ready:false};
 let offlineReady=false;
 function setStatus(t){ $('status').textContent=t+(offlineReady && t==='端末に保存'?'・圏外OK':''); }
 function touch(kind,id){
-  saveLocal();
+  pending[kind+':'+id]=Date.now(); saveLocal();
   if(!cloud.col){ cloud.pre.add(kind+':'+id); return; }
   cloud.dirty.add(kind+':'+id); setStatus('同期中…');
   clearTimeout(cloud.timer); cloud.timer=setTimeout(flush,900);
@@ -514,7 +680,7 @@ async function flush(){
   for(const key of [...cloud.dirty]){
     if(cloud.busy.has(key)) continue;
     cloud.dirty.delete(key); cloud.busy.add(key);
-    const [kind,id]=key.split(':');
+    const [kind,id]=key.split(':'), started=Date.now();
     try{
       if(kind==='meta') await cloud.col.doc('meta').set({order:songs.map(s=>s.id),t:Date.now()});
       else if(kind==='del'){ await cloud.col.doc('song-'+id).delete(); await cloud.col.doc('ink-'+id).delete(); }
@@ -522,6 +688,7 @@ async function flush(){
         const body = kind==='song' ? songs.find(s=>s.id===id) : ink[id];
         if(body) await cloud.col.doc(kind+'-'+id).set({json:JSON.stringify(body),t:Date.now()});
       }
+      if((pending[key]||0)<=started){ delete pending[key]; saveLocal(); }
     }catch(e){
       if(e && e.code==='invalid_argument'){ cloud.col=null; setStatus('クラウドに保存できません（端末に保存中）'); return; }
       if(e && e.code==='quota_exceeded'){ setStatus('クラウドの容量がいっぱいです'); }
@@ -541,7 +708,7 @@ function applyRemote(snap,first){
     const id=d.id, data=d.data(); if(!data) return;
     if(id==='meta'){ order=data.order; return; }
     const m=id.match(/^(song|ink)-(.+)$/); if(!m) return;
-    const key=m[1]+':'+m[2]; if(cloud.dirty.has(key)||cloud.busy.has(key)) return;
+    const key=m[1]+':'+m[2]; if(cloud.dirty.has(key)||cloud.busy.has(key)||cloud.dirty.has('del:'+m[2])||cloud.busy.has('del:'+m[2])) return;
     let val; try{ val=JSON.parse(data.json); }catch(e){ return; }
     if(m[1]==='song'){
       const i=songs.findIndex(s=>s.id===m[2]);
@@ -577,6 +744,13 @@ async function startCloud(){
       if(first && snap.metadata.fromCache) return;
       if(first){
         first=false; cloud.ready=true; clearTimeout(giveUp); cloud.col=col;
+        snapshot('同期の前');
+        /* 前回送れなかった変更が、クラウドより新しければ残して送る */
+        const at={}; snap.docs.forEach(d=>at[d.id]=d.data()?.t||0);
+        Object.entries(pending).forEach(([key,ts])=>{
+          const [kind,pid]=key.split(':'), doc=kind==='meta'?'meta':kind==='del'?'song-'+pid:kind+'-'+pid;
+          if(!(doc in at) || ts>at[doc]) cloud.dirty.add(key); else delete pending[key];
+        });
         cloud.pre.forEach(k=>cloud.dirty.add(k)); cloud.pre.clear();
         const hasCloudSongs=snap.docs.some(d=>/^song-/.test(d.id));
         if(!hasCloudSongs){ songs.forEach(s=>{ touch('song',s.id); if(ink[s.id]) touch('ink',s.id); }); touch('meta','x'); setStatus('同期中…'); return; }
@@ -1240,7 +1414,7 @@ function openRowMenu(row){
 }
 function confirmSheet(msg,label,yes){
   openSheet(`<h3>確認</h3><p>${esc(msg)}</p><div class="acts"><button class="btn" id="cfNo">やめる</button><button class="btn warn" id="cfYes" style="margin-left:auto">${esc(label)}</button></div>`,
-  el=>{ el.querySelector('#cfNo').onclick=()=>closeSheet(false); el.querySelector('#cfYes').onclick=()=>{ closeSheet(false); yes(); }; });
+  el=>{ el.querySelector('#cfNo').onclick=()=>closeSheet(false); el.querySelector('#cfYes').onclick=()=>{ closeSheet(false); snapshot('削除・振り直しなどの前'); yes(); }; });
 }
 
 /* ───────── ヘッダーと曲タブ ───────── */
@@ -1549,7 +1723,8 @@ function openSave(pdfOnly){
       ${pdfOnly?'':`<button class="btn" id="bkOne">この曲のデータを保存（あとで読み込める）</button>
       ${showNames().length>1||showOf(s)?`<button class="btn" id="bkShow">「${esc(showLabel(showOf(s)))}」の曲をまとめて保存</button>`:''}
       <button class="btn" id="bkOut">全曲のデータを保存（バックアップ）</button>
-      ${locked?'':'<button class="btn" id="bkIn">ファイルから読み込む（曲を追加）</button>'}`}
+      ${locked?'':'<button class="btn" id="bkIn">ファイルから読み込む（曲を追加）</button>'}
+      ${locked||!idb?'':'<button class="btn" id="bkHist">前の状態から取り戻す</button>'}`}
       <button class="btn" id="bkClose">閉じる</button></div>
     <p style="margin:10px 0 0;color:#5a6170;font-size:13px">${WHERE()}</p>
     <div id="bkArea" aria-live="polite"></div>`,
@@ -1557,8 +1732,9 @@ function openSave(pdfOnly){
     const on=(id,fn)=>{ const b=el.querySelector(id); if(b) b.onclick=fn; };
     const area=el.querySelector('#bkArea');
     const name=fallback=>{ const v=cleanName(el.querySelector('#bkName').value); return !v||v===first?fallback:v; };
-    const run=async(file,data,type)=>{
+    const run=async(file,data,type,all)=>{
       const r=await saveFile(file,data,type);
+      if(r==='ok' && all){ lsSet(BACKUP_KEY,String(Date.now())); closeNotice('remind'); }
       if(r==='ok') area.innerHTML=`<p style="color:#0f8a5f">保存しました：${esc(file)}</p>`;
       else if(r==='cancel') area.innerHTML='<p style="color:#5a6170">保存をやめました。</p>';
       else if(typeof data==='string'){
@@ -1569,13 +1745,14 @@ function openSave(pdfOnly){
     };
     on('#bkClose',()=>closeSheet(false));
     on('#bkIn',()=>$('fileIn').click());
+    on('#bkHist',()=>openHistory());
     on('#bkPdf',()=>{
       let bytes; try{ bytes=makePdf(pdfPages(s)); }catch(e){ area.innerHTML='<p style="color:#a1260f">PDFを作れませんでした。</p>'; return; }
       run(name(first)+'.pdf',bytes,'application/pdf');
     });
     on('#bkOne',()=>run(name(first)+'.json',JSON.stringify({format:'hakofu-ipad',version:1,songs:[s],ink:{[s.id]:inkOf(s.id)}}),'application/json'));
     on('#bkShow',()=>{ const list=showSongs(showOf(s)); run(name(cleanName(showLabel(showOf(s)))+'_'+today())+'.json',JSON.stringify({format:'hakofu-ipad',version:1,songs:list,ink:Object.fromEntries(list.map(x=>[x.id,inkOf(x.id)]))}),'application/json'); });
-    on('#bkOut',()=>run(name('箱譜_全曲_'+today())+'.json',JSON.stringify({format:'hakofu-ipad',version:1,songs,ink}),'application/json'));
+    on('#bkOut',()=>run(name('箱譜_全曲_'+today())+'.json',JSON.stringify({format:'hakofu-ipad',version:1,songs,ink}),'application/json',true));
   });
 }
 $('menuBtn').onclick=()=>openSave(false);
@@ -1594,6 +1771,7 @@ $('fileIn').addEventListener('change',e=>{
     if(!added.length){ openSheet('<h3>読み込めませんでした</h3><p>箱譜ツールのバックアップファイルか確認してください。</p><div class="acts"><button class="btn main" id="x">閉じる</button></div>',el=>el.querySelector('#x').onclick=()=>closeSheet(false)); return; }
     /* 公演の指定がないファイルは、いま開いている公演に入れる */
     const here=showOf(song()); added.forEach(x=>{ if(x.show===undefined && here) x.show=here; });
+    snapshot('ファイル読み込みの前');
     const onlyBlank = songs.length===1 && !songHasContent(songs[0]);
     if(onlyBlank){ touch('del',songs[0].id); songs=[]; }
     added.forEach(s=>{ if(songs.some(x=>x.id===s.id)) s.id=uid(); songs.push(s); if(addedInk[s.id]) ink[s.id]=upInk(addedInk[s.id]); touch('song',s.id); if(ink[s.id]) touch('ink',s.id); });
@@ -1627,10 +1805,13 @@ function migrateOld(o){
 try{ fingerDraw=localStorage.getItem(FINGER_KEY)==='1'; }catch(e){}
 try{ scratchErase=localStorage.getItem(SCRATCH_KEY)!=='0'; }catch(e){}
 try{ locked=localStorage.getItem(LOCK_KEY)==='1'; if(locked) mode=prevMode='pen'; }catch(e){}
-loadLocal();
-renderAll();
-window.addEventListener('resize',()=>{ applyZoom(); sizeInk(); drawInk(); drawMemos(); });
-startCloud();
+loadLocal().then(()=>{
+  renderAll();
+  window.addEventListener('resize',()=>{ applyZoom(); sizeInk(); drawInk(); drawMemos(); });
+  snapshot('開いたとき');
+  checkBackup();
+  startCloud();
+});
 
 /* ───────── 圏外でも開く（配布版だけ。Claudeの中やファイルを直接開いたときは何もしない） ───────── */
 if(!window.claude && 'serviceWorker' in navigator && /(\.github\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname)){
