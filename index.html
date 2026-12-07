@@ -1,0 +1,1548 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="箱譜ツール">
+<title>箱譜ツール</title>
+<style>
+/* VOICE: 現場の道具。静かで、迷わない
+   IDEA: iPadの上に置いた箱譜用紙。罫線と、青ペンで書いた丸
+   PICTURE: 段の並びそのものが画面の主役
+   COLOUR and TYPE: 白い紙、黒い罫線、青インクのQ、朱の消し線。ヒラギノ角ゴ
+   LAYOUT: 上に道具バー、曲タブとヘッダー、その下に段 */
+:root{color-scheme:light;--paper:#fff;--ink:#111;--mute:#7b818c;--rule:#d9dce1;--blue:#1f4fd8;--red:#d9381e;--soft:#f3f4f6;--hl:#fff3b8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#eceef1;color:var(--ink);font:16px/1.5 "Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit}
+input{font:inherit;font-size:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+/* 道具バーは常に2段で同じ高さ（ツールの切り替えや保存状況の文字で下の画面がずれないように） */
+.bar{position:sticky;top:0;z-index:20;background:#1b1e24;color:#fff;display:flex;flex-direction:column;gap:6px;padding:8px max(2vw,10px)}
+.bar .line{display:flex;gap:8px;align-items:center;height:50px;overflow-x:auto;overflow-y:hidden}
+.bar .line>*{flex:none}
+.bar .end{margin-left:auto}
+/* ロック中：手書きの書き消しだけ。段・Q・セクション名・曲の編集はできない */
+#lockBtn.on{background:#ffd54a;color:#111;font-weight:700}
+.tb:disabled{opacity:.3;cursor:default}
+.wrap.locked [data-act=plus],.wrap.locked .back8,.tabs.locked .tab.add{visibility:hidden}
+.bar .grp{display:flex;gap:4px;align-items:center;background:#2a2e36;border-radius:12px;padding:3px}
+.tb{min-height:44px;min-width:44px;border:0;border-radius:9px;background:transparent;color:#e8eaee;padding:0 12px;font-size:15px;cursor:pointer;white-space:nowrap}
+.tb.on{background:#fff;color:#111;font-weight:700}
+.tb:focus-visible,.btn:focus-visible{outline:3px solid #7aa2ff;outline-offset:2px}
+.sw{width:30px;height:30px;border-radius:50%;border:3px solid transparent;cursor:pointer;padding:0}
+.sw.on{border-color:#fff}
+.bar .status{font-size:13px;color:#aeb4bf;flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+#hint{min-height:4.8em}
+/* 入力欄以外は文字を選べないようにする（iPadでペンを置くと近くの文字が選ばれてメニューが出るため） */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+.head input:disabled{color:#111;-webkit-text-fill-color:#111;background:#fff;opacity:1;pointer-events:none}
+</style>
+<div class="bar" id="toolbar">
+  <div class="line">
+  <div class="grp" role="group" aria-label="モード">
+    <button class="tb" data-mode="q">◯ Qを置く</button>
+    <button class="tb" data-mode="pen">✎ ペン</button>
+    <button class="tb" data-mode="text">あ TEXT</button>
+    <button class="tb" data-mode="erase">消しゴム</button>
+  </div>
+  <span class="status" id="status">端末に保存</span>
+  </div>
+  <div class="line">
+  <div class="grp" id="penOpts">
+    <button class="sw" data-color="#111111" style="background:#111" aria-label="黒"></button>
+    <button class="sw" data-color="#1f4fd8" style="background:#1f4fd8" aria-label="青"></button>
+    <button class="sw" data-color="#d9381e" style="background:#d9381e" aria-label="赤"></button>
+    <button class="sw" data-color="#0f8a5f" style="background:#0f8a5f" aria-label="緑"></button>
+    <button class="tb" id="fingerBtn">指・社外ペンでも書く</button>
+  </div>
+  <div class="grp end">
+    <button class="tb" id="lockBtn" aria-pressed="false">🔓 ロック</button>
+    <button class="tb" id="undoBtn">↶ 元に戻す</button>
+    <button class="tb" id="sortBtn">Q整数ソート</button>
+    <button class="tb" id="pdfBtn">PDF</button>
+    <button class="tb" id="menuBtn">SAVE・読込</button>
+  </div>
+  </div>
+</div>
+
+<style>
+.top{padding:12px max(2vw,10px) 0}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
+.tab{flex:none;min-height:44px;border:1px solid #c9cdd4;background:#fff;border-radius:10px;padding:0 14px;cursor:pointer;font-size:15px}
+.tab.on{background:#111;color:#fff;border-color:#111}
+.tab.add{border-style:dashed;color:#444}
+.tab.show{background:#e6e9ef;font-weight:700;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.showlist .btn{margin:0;text-align:left}
+.showlist .btn.cur{background:#111;color:#fff}
+.head{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;background:#fff;border:1px solid #c9cdd4;border-radius:12px;padding:10px;margin-top:4px}
+.head input{border:1px solid #d5d8de;border-radius:8px;padding:8px;min-height:44px;color:#111;background:#fff}
+.times{grid-column:1/-1;font-size:10px;color:var(--mute);line-height:1.2}
+.head{padding:3px 8px;gap:2px}
+/* 上の欄：画面の幅に合わせて小さく並べる。縦横比は固定で、手書きの座標は 440×80（前の 220×80 の手書きは左半分に同じ形で出る） */
+.memos{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 6px}
+@media (min-width:900px){.memos{grid-template-columns:repeat(8,minmax(0,1fr))}}
+.memo{font-size:10px;color:var(--mute);line-height:1.15;max-width:220px}
+.memo .box{position:relative;aspect-ratio:440/80}
+.head .memo input{position:absolute;left:0;top:0;width:100%;height:100%;min-height:0;padding:0 6px;border-radius:6px;display:block}
+.memo canvas{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.head.drawing .memo canvas{pointer-events:auto;cursor:crosshair;touch-action:pan-x pan-y}
+.head.drawing.finger .memo canvas{touch-action:none}
+</style>
+<div class="top">
+  <div class="tabs" id="tabs"></div>
+</div>
+
+<style>
+.wrap{overflow-x:auto;padding:0 max(2vw,10px) 120px}
+.score{position:relative;background:var(--paper);border:1px solid #c9cdd4;border-radius:12px;padding:6px 0;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+/* 2本指はこのツール側でズームするので、ブラウザの拡大は使わない */
+.wrap{touch-action:pan-x pan-y}
+.score.m-q{touch-action:pan-x pan-y}
+.score.m-pen,.score.m-erase{touch-action:pan-x pan-y}
+/* ペン・消しゴム中は、指や手のひらが触れても画面が動かないようにする（移動とズームは2本指） */
+.wrap.drawing{touch-action:none}
+#zoomReset{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:30;display:none}
+.score.m-pen.finger,.score.m-erase.finger{touch-action:none}
+.score.m-pen,.score.m-erase{cursor:crosshair}
+.row{position:relative;height:84px}
+.row.idle{opacity:.45}
+.rno{position:absolute;left:4px;top:30px;width:32px;height:36px;border:0;background:transparent;color:var(--mute);font-size:13px;cursor:pointer;border-radius:8px}
+.sec{position:absolute;left:38px;top:30px;width:54px;height:36px;border:1.5px solid #111;background:#fff;border-radius:3px;font-size:15px;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 4px}
+.sec.blank{border-color:#c9cdd4;color:var(--mute)}
+/* 段の小節数のマス。入れた数の小節になる */
+.nbars{position:absolute;left:95px;top:30px;width:34px;height:36px;border:1.5px solid #111;background:#fff;border-radius:3px;padding:0;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;cursor:pointer;color:#111}
+.nbars.blank{border-color:#c9cdd4;color:var(--mute)}
+input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
+.bars{position:absolute;top:0;left:164px;overflow:visible}
+.cue{position:absolute;top:13px;width:26px;height:26px;margin-left:-13px;border:2px solid var(--blue);border-radius:50%;background:#fff;color:var(--blue);font-size:12px;font-weight:700;padding:0;line-height:22px;text-align:center;cursor:pointer;touch-action:none;z-index:2}
+.cue::after{content:'';position:absolute;inset:-4px} /* 丸は小さくしても、触れる範囲は前と同じくらいにする */
+.cue.dead{opacity:.35}
+.cue.long{font-size:9.5px}
+.cue.drag{background:var(--hl);z-index:5}
+.cname{position:absolute;top:18px;font-size:12px;color:#5a6170;white-space:pre;pointer-events:none;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+.plus{position:absolute;top:28px;width:40px;height:40px;border:1px dashed #9aa1ad;border-radius:10px;background:#fff;font-size:20px;color:#555;cursor:pointer}
+.back8{position:absolute;top:28px;width:52px;height:40px;border:1px solid #9aa1ad;border-radius:10px;background:#fff;font-size:15px;color:#333;cursor:pointer}
+.note{position:absolute;top:58px;font-size:11px;color:#555;white-space:nowrap;pointer-events:none}
+#ink,#live{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
+#page{transform-origin:0 0}
+#page .head{margin:0 0 10px}
+/* TEXT：ペンの書き始めをスクロールに取られないようにし、欄の上に何も重ねない（手書きは欄の下に透けて見える） */
+.wrap.texting .memo input,.wrap.texting input.sec{touch-action:none}
+.wrap.texting .memo .box{background:#fff;border-radius:6px}
+.wrap.texting .head .memo input{z-index:1;background:transparent}
+.hint{font-size:13px;color:var(--mute);margin:8px 2px 0}
+</style>
+<div class="wrap" id="wrap">
+  <div id="zoomBox"><div id="page">
+  <div class="head" id="head">
+    <div class="memos">
+      <div class="memo">M/No.<div class="box"><input id="f_mNo" aria-label="M/No." autocomplete="off"><canvas data-memo="mNo"></canvas></div></div>
+      <div class="memo">Title<div class="box"><input id="f_title" aria-label="Title" autocomplete="off"><canvas data-memo="title"></canvas></div></div>
+      <div class="memo">BPM<div class="box"><input id="f_bpm" aria-label="BPM" inputmode="decimal" autocomplete="off"><canvas data-memo="bpm"></canvas></div></div>
+      <div class="memo">拍子<div class="box"><input id="f_beatsPerBar" aria-label="拍子" inputmode="numeric" autocomplete="off"><canvas data-memo="beatsPerBar"></canvas></div></div>
+      <div class="memo">Key<div class="box"><input id="f_key" aria-label="Key" autocomplete="off"><canvas data-memo="key"></canvas></div></div>
+      <div class="memo">Member etc<div class="box"><input id="f_memberEtc" aria-label="Member etc" autocomplete="off"><canvas data-memo="memberEtc"></canvas></div></div>
+      <div class="memo">Set etc<div class="box"><input id="f_setEtc" aria-label="Set etc" autocomplete="off"><canvas data-memo="setEtc"></canvas></div></div>
+      <div class="memo">Item etc<div class="box"><input id="f_itemEtc" aria-label="Item etc" autocomplete="off"><canvas data-memo="itemEtc"></canvas></div></div>
+    </div>
+    <div class="times" id="times"></div>
+  </div>
+  <div class="score" id="score"><canvas id="ink"></canvas><canvas id="live"></canvas><div id="rows"></div></div>
+  <p class="hint" id="hint"></p>
+  </div></div>
+</div>
+
+<style>
+.veil{position:fixed;inset:0;background:rgba(10,12,16,.35);z-index:40;display:none}
+.veil.on{display:block}
+.sheet{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:min(620px,100%);background:#fff;border-radius:18px 18px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.25);z-index:41;padding:18px 18px calc(18px + env(safe-area-inset-bottom));display:none;max-height:85vh;overflow:auto}
+.sheet.on{display:block}
+.sheet h3{margin:0 0 10px;font-size:18px}
+.sheet .fld{display:flex;flex-direction:column;gap:4px;margin:10px 0;font-size:13px;color:var(--mute)}
+.sheet input[type=text]{border:1px solid #c9cdd4;border-radius:10px;padding:10px 12px;min-height:48px;font-size:18px;color:#111}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chip{min-height:44px;min-width:52px;border:1px solid #c9cdd4;background:var(--soft);border-radius:10px;padding:0 12px;font-size:17px;cursor:pointer}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.btn{min-height:48px;border:0;border-radius:12px;padding:0 18px;font-size:16px;cursor:pointer;background:var(--soft)}
+.btn.main{background:#111;color:#fff;margin-left:auto}
+.btn.warn{background:#fde8e4;color:#a1260f}
+.sheet textarea{width:100%;height:160px;font:12px/1.4 ui-monospace,monospace;border:1px solid #c9cdd4;border-radius:10px;padding:8px}
+</style>
+<button class="btn" id="zoomReset" style="background:#111;color:#fff"></button>
+<div class="veil" id="veil"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+<input type="file" id="fileIn" accept="application/json,.json" hidden>
+
+<script>
+{
+'use strict';
+/* ───────── 定数とユーティリティ ───────── */
+const LEFT = 164, BAR_W = 64, ROW_H = 84, LINE_Y = 52, CUE_Y = 26, MIN_ROWS = 16;
+const LS_KEY = 'hakofu-ipad-v1';
+const LOCK_KEY = 'hakofu-lock';
+const FINGER_KEY = 'hakofu-finger'; // 端末ごとの設定（社外ペンは指と同じ扱いになるため覚えておく）
+/* 候補は1段ずつ。番号ごとに A, A', A'', A''' を並べる */
+const SECTIONS = [
+  ['intro','Min','OC'],
+  ...[1,2,3].map(n=>[`${n}A`,`${n}A'`,`${n}A''`,`${n}A'''`,`${n}B`,`${n}C`]),
+  ['D',"D'","D''",'Theme','UP'],
+  ['inter','bridge','break','RAP','EDM','outro','Ending','キメ'],
+];
+const MARKS = ['v','.','WW'];
+const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const clone = o => JSON.parse(JSON.stringify(o));
+
+function newBars(n){ const a=[]; for(let i=0;i<n;i++) a.push({id:uid(),beats:null,off:false}); return a; }
+function newRow(){ return {id:uid(),section:'',bars:newBars(8),cues:[]}; }
+function newSong(){
+  const s={id:uid(),mNo:'',title:'',key:'',memberEtc:'',setEtc:'',itemEtc:'',bpm:'',beatsPerBar:4,rows:[]};
+  for(let i=0;i<MIN_ROWS;i++) s.rows.push(newRow());
+  return s;
+}
+
+/* ───────── 状態 ───────── */
+let songs=[], ink={}, currentId=null, mode='q', prevMode='q', penColor='#111111', fingerDraw=false, locked=false;
+let undoStack=[];
+const song = () => songs.find(s=>s.id===currentId);
+const inkOf = id => (ink[id] ||= {strokes:[],v:2});
+/* 手書きの移行：v2 で、小節数のマスと小節線の間を2拍分(32)空けた。それより右に書いた線は一緒にずらす */
+function upInk(d){
+  if(!d || d.v>=2) return d;
+  (d.strokes||[]).forEach(k=>{
+    if(String(k.r).startsWith('memo-')) return;
+    let a=Infinity, b=-Infinity;
+    for(let i=0;i<k.p.length;i+=2){ a=Math.min(a,k.p[i]); b=Math.max(b,k.p[i]); }
+    if((a+b)/2>=130) for(let i=0;i<k.p.length;i+=2) k.p[i]+=32;
+  });
+  d.v=2; return d;
+}
+
+/* ───────── 段の計算 ───────── */
+/* 拍の消し方：一部の拍なら bar.cut=[拍の番号]、全部消えたら bar.off=true */
+const barBeats=(s,b)=>b.beats ?? (s.beatsPerBar || 4);
+const isCut=(b,i)=>b.off || !!b.cut?.includes(i);
+const leftBeats=(s,b)=>[...Array(barBeats(s,b)).keys()].filter(i=>!isCut(b,i));
+function geom(s,row){
+  const bpb = s.beatsPerBar || 4; let x=0;
+  /* 消した拍（前の「小節を消す」で作ったデータ）は詰めて隠す */
+  const g = row.bars.map(b=>{
+    const beats=barBeats(s,b);
+    const vis=[...Array(beats).keys()].filter(i=>!isCut(b,i));
+    const full=b.beats==null?BAR_W:BAR_W*b.beats/bpb, w=full*vis.length/beats;
+    const o={b,x,w,beats,vis,hide:!vis.length}; x+=w; return o;
+  });
+  return {g,width:x};
+}
+function rowIsBlank(s,row,inkRows){
+  return !row.end && !row.section && row.cues.length===0 && !inkRows.has(row.id) && !row.bars.some(b=>b.note)
+    && row.bars.length===8 && row.bars.every(b=>b.beats==null && !b.off && !b.cut?.length);
+}
+function inkRowSet(s){ return new Set(inkOf(s.id).strokes.map(k=>k.r)); }
+function pad(s){
+  const ir=inkRowSet(s);
+  while(s.rows.length<MIN_ROWS) s.rows.push(newRow());
+  let blanks=0; for(let i=s.rows.length-1;i>=0 && rowIsBlank(s,s.rows[i],ir);i--) blanks++;
+  while(blanks<2){ s.rows.push(newRow()); blanks++; }
+}
+/* END の段（row.end）で曲が終わる。それより下の段は表示とPDFに出さない（データは残す） */
+const shownRows=s=>{ const i=s.rows.findIndex(r=>r.end); return i<0?s.rows:s.rows.slice(0,i+1); };
+/* Qの丸の中心：その拍の目盛りと次の目盛りのあいだ */
+const cueX=(it,beat)=>LEFT+it.x+it.w*(it.vis.indexOf(beat)+0.5)/it.vis.length;
+/* 段が最初の8小節から変わっているか／最初の8小節に戻す */
+const rowChanged=row=>row.bars.length!==8 || row.bars.some(b=>b.beats!=null || b.off || b.cut?.length);
+function resetBars(row){
+  const keep=row.bars.filter(b=>b.beats==null).slice(0,8); keep.forEach(b=>{ b.off=false; delete b.cut; });
+  while(keep.length<8) keep.push(...newBars(1));
+  const ids=new Set(keep.map(b=>b.id)); row.bars=keep; row.cues=row.cues.filter(c=>ids.has(c.barId));
+}
+/* セクション名の枠（段の左上からの位置）と、そこに手書きがあるか */
+const SEC={x1:38,x2:92,y1:30,y2:66};
+const inSec=(x,y)=>x>=SEC.x1 && x<=SEC.x2 && y>=SEC.y1 && y<=SEC.y2;
+function inkInSec(rowId){ return inkOf(currentId).strokes.some(k=>k.r===rowId && k.p.some((x,i)=>i%2===0 && inSec(x,k.p[i+1]))); }
+function countLabel(s,row){
+  const on=row.bars.filter(x=>leftBeats(s,x).length);
+  const isFull=x=>x.beats==null && leftBeats(s,x).length===barBeats(s,x);
+  const full=on.filter(isFull).length;
+  const parts=on.filter(x=>!isFull(x)).map(x=>'/'.repeat(leftBeats(s,x).length));
+  return [full?String(full):(parts.length?'':'0'),...parts].filter(Boolean).join('  ');
+}
+/* Q番号・ネームの既定値・セクションの続きをまとめて出す */
+function derive(s){
+  const ir=inkRowSet(s); let last=-1;
+  s.rows.forEach((r,i)=>{ if(!rowIsBlank(s,r,ir)) last=i; });
+  if(s.rows.some(r=>r.end)) last=shownRows(s).length-1;
+  const rowInfo={}, cueInfo={}; let sec='', firstPending=false, n=0;
+  s.rows.forEach((row,ri)=>{
+    if(row.section){ sec=row.section; firstPending=true; }
+    rowInfo[row.id]={sec, cont:!row.section && !!sec && ri<=last, idle:ri>last};
+    const idx={}; row.bars.forEach((b,i)=>idx[b.id]=i);
+    const list=row.cues.filter(c=>idx[c.barId]!=null).sort((a,b)=>(idx[a.barId]-idx[b.barId])||(a.beat-b.beat));
+    list.forEach(c=>{
+      const bar=row.bars[idx[c.barId]];
+      if(isCut(bar,c.beat)){ cueInfo[c.id]={no:'',name:'',dead:true,def:''}; return; }
+      let no;
+      if(c.label){ no=c.label; if(/^\d+$/.test(c.label)) n=parseInt(c.label,10); }
+      else no=String(++n);
+      const def = firstPending ? sec : '';
+      firstPending=false;
+      cueInfo[c.id]={no, def, name: c.name!=null ? c.name : def, sec, auto:String(n)};
+    });
+  });
+  return {rowInfo,cueInfo};
+}
+
+/* ───────── 描画 ───────── */
+function barsSvg(s,row){
+  const {g,width}=geom(s,row); const H=ROW_H; const y=LINE_Y;
+  let o=`<svg class="bars" width="${width+2}" height="${H}" viewBox="0 0 ${width+2} ${H}" aria-hidden="true">`;
+  g.forEach((it,i)=>{
+    if(it.hide) return;
+    const bw=it.w/it.vis.length;
+    for(let k=1;k<it.vis.length;k++){ const bx=it.x+bw*k; o+=`<line x1="${bx}" y1="${y-5}" x2="${bx}" y2="${y}" stroke="#b5bac3"/>`; }
+  });
+  o+=`<line x1="0" y1="${y}" x2="${width}" y2="${y}" stroke="#111" stroke-width="1.5"/>`;
+  o+=`<line x1="0.75" y1="${y-12}" x2="0.75" y2="${y+4}" stroke="#111" stroke-width="1.5"/>`;
+  let onCount=0;
+  g.forEach((it,i)=>{
+    if(it.hide) return;
+    const whole=it.b.beats==null && !it.b.off && !it.b.cut?.length;
+    if(whole) onCount++;
+    const x=it.x+it.w; const thick=(whole && onCount%4===0);
+    const dash=(it.b.beats!=null || it.b.cut?.length)?' stroke-dasharray="3 3"':'';
+    o+=`<line x1="${x}" y1="${y-12}" x2="${x}" y2="${y+4}" stroke="#111" stroke-width="${thick?2.6:1.5}"${dash}/>`;
+  });
+  /* 終止線（細い線＋太い線）と END */
+  if(row.end){
+    o+=`<line x1="${width-6}" y1="${y-12}" x2="${width-6}" y2="${y+4}" stroke="#111" stroke-width="1.5"/>`;
+    o+=`<rect x="${width-2.5}" y="${y-12}" width="4.5" height="16" fill="#111"/>`;
+    o+=`<text x="${width+9}" y="${y}" font-size="15" font-weight="700" fill="#111">END</text>`;
+  }
+  return o+'</svg>';
+}
+function renderRows(){
+  const s=song(); pad(s);
+  const {rowInfo,cueInfo}=derive(s); let maxW=0;
+  const html=shownRows(s).map((row,ri)=>{
+    const info=rowInfo[row.id]; const {g,width}=geom(s,row); maxW=Math.max(maxW,width);
+    const secTxt=row.section?esc(row.section):(info.cont && !inkInSec(row.id)?'↓':'');
+    let h=`<div class="row${info.idle?' idle':''}" data-row="${row.id}" style="width:${LEFT+width+164}px">`;
+    h+=`<button class="rno" data-act="rowmenu" aria-label="${ri+1}段目のメニュー">${ri+1}</button>`;
+    /* TEXTのときは直接書ける欄にする（iPadのスクリブルが手書きを文字にする） */
+    h+=mode==='text'
+      ? `<input class="sec${row.section?'':' blank'}" data-sec aria-label="セクション名" autocomplete="off" value="${esc(row.section)}" placeholder="${secTxt==='↓'?'↓':''}">`
+      : `<button class="sec${row.section?'':' blank'}" data-act="sec" aria-label="セクション名">${secTxt}</button>`;
+    const nb=rowChanged(row)?barsLabel(s,row):'';
+    h+=`<button class="nbars${rowChanged(row)?'':' blank'}" data-act="nbars" aria-label="小節数"${nb.length>3?' style="font-size:11px"':''}>${esc(nb)}</button>`;
+    h+=barsSvg(s,row);
+    const byId={}; g.forEach(it=>byId[it.b.id]=it);
+    row.cues.forEach(c=>{
+      const it=byId[c.barId]; if(!it || !it.vis.includes(c.beat)) return; const ci=cueInfo[c.id]||{};
+      const x=cueX(it,c.beat);
+      h+=`<button class="cue${ci.dead?' dead':''}${String(ci.no).length>3?' long':''}" data-cue="${c.id}" style="left:${x}px">${esc(ci.no)}</button>`;
+      if(c.name) h+=`<span class="cname" style="left:${x+16}px">${esc(c.name)}</span>`;
+    });
+    row.bars.forEach(b=>{ if(b.note && !byId[b.id].hide){ const it=byId[b.id]; h+=`<span class="note" style="left:${LEFT+it.x+2}px">${esc(b.note)}</span>`; } });
+    h+=`<button class="plus" data-act="plus" style="left:${LEFT+width+(row.end?58:14)}px" aria-label="小節を足す">＋</button>`;
+    if(rowChanged(row)) h+=`<button class="back8" data-act="back8" style="left:${LEFT+width+(row.end?106:62)}px" aria-label="8小節に戻す">↺ 8</button>`;
+    return h+'</div>';
+  }).join('');
+  $('rows').innerHTML=html;
+  $('score').style.width=(LEFT+maxW+184)+'px';
+  applyZoom(); sizeInk(); drawInk();
+}
+function applyZoom(){
+  const page=$('page'), box=$('zoomBox'), wrap=$('wrap');
+  if(zoom===1){ page.style.transform=''; page.style.width=''; box.style.width=box.style.height=box.style.overflow=''; }
+  else{
+    const cs=getComputedStyle(wrap), base=wrap.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
+    page.style.width=base+'px'; page.style.transform=`scale(${zoom})`;
+    box.style.width=Math.max(base,$('score').offsetWidth)*zoom+'px'; box.style.height=page.offsetHeight*zoom+'px'; box.style.overflow='hidden';
+  }
+  const b=$('zoomReset'); b.style.display=zoom===1?'none':'block'; b.textContent=Math.round(zoom*100)+'% → 100%に戻す';
+}
+/* 公演：曲に付けた名前（song.show）で分ける。名前のない曲（以前のデータも）は「公演名なし」 */
+const showOf = s => s.show||'';
+const showLabel = n => n||'公演名なし';
+const showNames = () => [...new Set(songs.map(showOf))];
+const showSongs = n => songs.filter(s=>showOf(s)===n);
+const lastInShow = {};
+function renderTabs(){
+  const cur=showOf(song()); lastInShow[cur]=currentId;
+  $('tabs').innerHTML=`<button class="tab show" data-song="show">📁 ${esc(showLabel(cur))} ▾</button>`+showSongs(cur).map(s=>`<button class="tab${s.id===currentId?' on':''}" data-song="${s.id}">M${esc(s.mNo||'?')} ${esc(s.title)||'(無題)'}</button>`).join('')
+    +`<button class="tab add" data-song="+">＋ 曲を追加</button>`;
+}
+function renderHead(){
+  const s=song();
+  ['mNo','title','bpm','beatsPerBar','key','memberEtc','setEtc','itemEtc'].forEach(k=>{ $('f_'+k).value=s[k]??''; });
+  renderTimes(); drawMemos();
+}
+function renderTimes(){
+  const s=song(); const bpm=parseFloat(s.bpm); const bpb=s.beatsPerBar||4;
+  $('times').textContent = bpm>0 ? `1Beat ${(60/bpm).toFixed(2)}s ／ 1Bar ${(60/bpm*bpb).toFixed(2)}s ／ 8Bars ${(60/bpm*bpb*8).toFixed(2)}s` : 'BPMを入れると1拍・1小節・8小節の秒数が出ます';
+}
+const HINTS={
+  q:'拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。',
+  text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
+  pen:'箱譜と上の欄に、手書きのまま書けます。指1本でスクロール、2本指で拡大できます（「指・社外ペンでも書く」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペンでも書く」。',
+  erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
+};
+function renderMode(){
+  document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
+  const sc=$('score'); sc.className='score m-'+mode+(fingerDraw?' finger':'');
+  $('penOpts').style.display=(mode==='pen'||mode==='erase')?'flex':'none';
+  document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b.dataset.color===penColor));
+  $('fingerBtn').classList.toggle('on',fingerDraw);
+  $('hint').textContent=HINTS[mode];
+  const drawing=mode==='pen'||mode==='erase';
+  const a=document.activeElement; if(drawing && a && a.closest?.('#head')) a.blur();
+  if(drawing) window.getSelection()?.removeAllRanges();
+  /* ペン・消しゴム中は手書きの枠。それ以外（TEXTなど）は文字の欄 */
+  document.querySelectorAll('#head input').forEach(i=>{ i.disabled=drawing; });
+  $('head').classList.toggle('drawing',drawing); $('head').classList.toggle('finger',fingerDraw);
+  $('wrap').classList.toggle('drawing',drawing);
+  $('wrap').classList.toggle('locked',locked); $('tabs').classList.toggle('locked',locked);
+  document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked && b.dataset.mode!=='pen' && b.dataset.mode!=='erase');
+  const lb=$('lockBtn'); lb.classList.toggle('on',locked); lb.textContent=locked?'🔒 ロック中':'🔓 ロック'; lb.setAttribute('aria-pressed',locked);
+  $('sortBtn').style.display=locked?'none':'';
+  if(locked) $('hint').textContent='ロック中です。手書きを書く・消すことだけできます。小節・Q・セクション名・上の欄の文字・曲は変わりません。もう一度「ロック中」を押すと解除します。';
+  $('wrap').classList.toggle('texting',mode==='text');
+}
+function renderAll(){ renderTabs(); renderHead(); renderRows(); renderMode(); }
+
+/* ───────── ペンの層 ───────── */
+const cv=$('ink'); const ctx=cv.getContext('2d');
+const lv=$('live'); const lctx=lv.getContext('2d');
+let zoom=1;
+function sizeInk(){
+  /* 前の大きさのまま測ると、段が減っても手書きの層が長いまま残るので、いったん消してから測る */
+  cv.style.width=cv.style.height=lv.style.width=lv.style.height='0px';
+  const sc=$('score'); const w=sc.scrollWidth, h=sc.scrollHeight, d=window.devicePixelRatio||1;
+  /* 拡大中もぼやけないように解像度を上げる。iPadのキャンバス上限があるので抑える */
+  const k=Math.min(d*zoom, Math.sqrt(12e6/Math.max(1,w*h)));
+  cv.style.width=w+'px'; cv.style.height=h+'px'; cv.width=Math.round(w*k); cv.height=Math.round(h*k);
+  ctx.setTransform(k,0,0,k,0,0);
+  lv.style.width=cv.style.width; lv.style.height=cv.style.height; lv.width=cv.width; lv.height=cv.height;
+  lctx.setTransform(k,0,0,k,0,0);
+}
+let liveBox=null, liveReq=0;
+function clearLive(){
+  cancelAnimationFrame(liveReq); liveReq=0;
+  if(liveBox){ lctx.clearRect(liveBox[0]-6,liveBox[1]-6,liveBox[2]-liveBox[0]+12,liveBox[3]-liveBox[1]+12); liveBox=null; }
+}
+function paintLive(){
+  liveReq=0; const G=gesture; if(!G || G.type!=='pen') return;
+  clearLive();
+  const b=[Infinity,Infinity,-Infinity,-Infinity];
+  for(let i=0;i<G.p.length;i+=2){ b[0]=Math.min(b[0],G.p[i]); b[2]=Math.max(b[2],G.p[i]); b[1]=Math.min(b[1],G.p[i+1]+G.top); b[3]=Math.max(b[3],G.p[i+1]+G.top); }
+  liveBox=b;
+  paintStroke(lctx,{c:penColor,w:2.2,p:G.p},G.top);
+}
+function rowTops(){ const m={}; document.querySelectorAll('.row').forEach(el=>m[el.dataset.row]=el.offsetTop); return m; }
+/* 手書きの線をならす（保存してある点は変えず、描くときだけ）。
+   書いた形を変えないことを優先する。点は間引かず（ほぼ同じ位置だけまとめる）、
+   iPadの1px刻みのがたつきを取る分だけ動かす。1回に動かすのは最大 SOFT px。 */
+const GAP=0.6, SOFT=0.5;
+function linePts(p){
+  let a=[[p[0],p[1]]];
+  for(let i=2;i<p.length;i+=2){ const l=a[a.length-1]; if(Math.hypot(p[i]-l[0],p[i+1]-l[1])>=GAP || i===p.length-2) a.push([p[i],p[i+1]]); }
+  for(let n=0;n<2;n++) a=a.map((q,i)=>{
+    if(i===0||i===a.length-1) return q;
+    const dx=(a[i-1][0]+a[i+1][0]-2*q[0])/4, dy=(a[i-1][1]+a[i+1][1]-2*q[1])/4, d=Math.hypot(dx,dy), k=d>SOFT?SOFT/d:1;
+    return [q[0]+dx*k, q[1]+dy*k];
+  });
+  return a;
+}
+function paintStroke(g,st,top){
+  g.strokeStyle=st.c; g.lineWidth=st.w; g.lineCap='round'; g.lineJoin='round';
+  const q=linePts(st.p), n=q.length;
+  /* 点iでの向き。急に折れる所（60度より大きい）は角のまま */
+  const dir=i=>{
+    if(i<=0||i>=n-1) return [0,0];
+    const ax=q[i][0]-q[i-1][0], ay=q[i][1]-q[i-1][1], bx=q[i+1][0]-q[i][0], by=q[i+1][1]-q[i][1];
+    const la=Math.hypot(ax,ay), lb=Math.hypot(bx,by); if(!la||!lb || (ax*bx+ay*by)/(la*lb)<0.5) return [0,0];
+    const dx=ax/la+bx/lb, dy=ay/la+by/lb, l=Math.hypot(dx,dy); return [dx/l,dy/l];
+  };
+  g.beginPath(); g.moveTo(q[0][0],q[0][1]+top);
+  if(n===1) g.lineTo(q[0][0]+.1,q[0][1]+top);
+  for(let i=0;i<n-1;i++){
+    const a=q[i], b=q[i+1], k=Math.hypot(b[0]-a[0],b[1]-a[1])/3, u=dir(i), v=dir(i+1);
+    g.bezierCurveTo(a[0]+u[0]*k,a[1]+u[1]*k+top, b[0]-v[0]*k,b[1]-v[1]*k+top, b[0],b[1]+top);
+  }
+  g.stroke();
+}
+const r1=v=>Math.round(v*10)/10;
+function drawInk(){
+  ctx.clearRect(0,0,cv.width,cv.height); const tops=rowTops();
+  inkOf(currentId).strokes.forEach(st=>{ if(tops[st.r]!=null) paintStroke(ctx,st,tops[st.r]); });
+}
+
+/* ───────── 保存（端末＋クラウド） ───────── */
+let lsTimer=null;
+function saveLocal(){ clearTimeout(lsTimer); lsTimer=setTimeout(()=>{ try{ localStorage.setItem(LS_KEY,JSON.stringify({songs,ink,currentId})); }catch(e){} },300); }
+function loadLocal(){
+  try{ const d=JSON.parse(localStorage.getItem(LS_KEY)); if(d && Array.isArray(d.songs) && d.songs.length){ songs=d.songs; ink=d.ink||{}; Object.values(ink).forEach(upInk); currentId=d.currentId; } }catch(e){}
+  if(!songs.length){ songs=[newSong()]; }
+  if(!songs.some(s=>s.id===currentId)) currentId=songs[0].id;
+}
+const cloud={col:null, dirty:new Set(), busy:new Set(), pre:new Set(), timer:null, ready:false};
+let offlineReady=false;
+function setStatus(t){ $('status').textContent=t+(offlineReady && t==='端末に保存'?'・圏外OK':''); }
+function touch(kind,id){
+  saveLocal();
+  if(!cloud.col){ cloud.pre.add(kind+':'+id); return; }
+  cloud.dirty.add(kind+':'+id); setStatus('同期中…');
+  clearTimeout(cloud.timer); cloud.timer=setTimeout(flush,900);
+}
+function saveSong(){ touch('song',currentId); touch('meta','x'); }
+function saveInk(){ touch('ink',currentId); }
+async function flush(){
+  for(const key of [...cloud.dirty]){
+    if(cloud.busy.has(key)) continue;
+    cloud.dirty.delete(key); cloud.busy.add(key);
+    const [kind,id]=key.split(':');
+    try{
+      if(kind==='meta') await cloud.col.doc('meta').set({order:songs.map(s=>s.id),t:Date.now()});
+      else if(kind==='del'){ await cloud.col.doc('song-'+id).delete(); await cloud.col.doc('ink-'+id).delete(); }
+      else{
+        const body = kind==='song' ? songs.find(s=>s.id===id) : ink[id];
+        if(body) await cloud.col.doc(kind+'-'+id).set({json:JSON.stringify(body),t:Date.now()});
+      }
+    }catch(e){
+      if(e && e.code==='invalid_argument'){ cloud.col=null; setStatus('クラウドに保存できません（端末に保存中）'); return; }
+      if(e && e.code==='quota_exceeded'){ setStatus('クラウドの容量がいっぱいです'); }
+      else cloud.dirty.add(key);
+    }
+    cloud.busy.delete(key);
+  }
+  if(cloud.dirty.size){ clearTimeout(cloud.timer); cloud.timer=setTimeout(flush,1500); }
+  else if(cloud.col) setStatus('クラウドと同期済み');
+}
+let deferred=false;
+function applyRemote(snap,first){
+  let order=null, changed=false;
+  const touchCurrent=()=>{ changed=true; };
+  snap.docs.forEach(d=>{
+    if(d.metadata.hasPendingWrites) return;
+    const id=d.id, data=d.data(); if(!data) return;
+    if(id==='meta'){ order=data.order; return; }
+    const m=id.match(/^(song|ink)-(.+)$/); if(!m) return;
+    const key=m[1]+':'+m[2]; if(cloud.dirty.has(key)||cloud.busy.has(key)) return;
+    let val; try{ val=JSON.parse(data.json); }catch(e){ return; }
+    if(m[1]==='song'){
+      const i=songs.findIndex(s=>s.id===m[2]);
+      if(i<0){ songs.push(val); touchCurrent(); }
+      else if(JSON.stringify(songs[i])!==data.json){ songs[i]=val; touchCurrent(); }
+    }else{ upInk(val); if(JSON.stringify(ink[m[2]]||null)!==JSON.stringify(val)){ ink[m[2]]=val; touchCurrent(); } }
+  });
+  if(!first){
+    snap.docChanges().forEach(ch=>{
+      if(ch.type!=='removed') return; const m=ch.doc.id.match(/^song-(.+)$/);
+      if(m && !cloud.dirty.has('song:'+m[1]) && songs.length>1){ songs=songs.filter(s=>s.id!==m[1]); touchCurrent(); }
+    });
+  }
+  if(order && !cloud.dirty.has('meta:x')){
+    const pos={}; order.forEach((id,i)=>pos[id]=i);
+    songs.sort((a,b)=>(pos[a.id]??999)-(pos[b.id]??999));
+  }
+  if(changed){
+    if(!songs.some(s=>s.id===currentId)) currentId=songs[0].id;
+    saveLocal();
+    if(gesture || sheetOpen || document.activeElement?.matches('input[data-sec]')) deferred=true; else renderAll();
+  }
+}
+async function startCloud(){
+  const giveUp=setTimeout(()=>{ if(!cloud.ready) setStatus('端末に保存（クラウド未接続）'); },10000);
+  try{
+    const db=await window.claude?.use?.('db'); const user=await window.claude?.use?.('user');
+    const id=user ? await user.id() : null;
+    if(!db || !id){ clearTimeout(giveUp); setStatus('端末に保存'); return; }
+    const col=db.collection('data/users/'+id);
+    let first=true;
+    col.onSnapshot(snap=>{
+      if(first && snap.metadata.fromCache) return;
+      if(first){
+        first=false; cloud.ready=true; clearTimeout(giveUp); cloud.col=col;
+        cloud.pre.forEach(k=>cloud.dirty.add(k)); cloud.pre.clear();
+        const hasCloudSongs=snap.docs.some(d=>/^song-/.test(d.id));
+        if(!hasCloudSongs){ songs.forEach(s=>{ touch('song',s.id); if(ink[s.id]) touch('ink',s.id); }); touch('meta','x'); setStatus('同期中…'); return; }
+        const cloudIds=new Set(snap.docs.map(d=>d.id));
+        songs.filter(s=>!cloudIds.has('song-'+s.id) && songHasContent(s)).forEach(s=>{ touch('song',s.id); if(ink[s.id]) touch('ink',s.id); });
+        songs=songs.filter(s=>cloudIds.has('song-'+s.id) || cloud.dirty.has('song:'+s.id));
+        applyRemote(snap,true);
+        if(!songs.length){ songs=[newSong()]; }
+        if(!songs.some(s=>s.id===currentId)) currentId=songs[0].id;
+        renderAll(); if(cloud.dirty.size){ clearTimeout(cloud.timer); cloud.timer=setTimeout(flush,300); } else setStatus('クラウドと同期済み');
+        return;
+      }
+      applyRemote(snap,false);
+    },err=>{ clearTimeout(giveUp); cloud.col=null; setStatus('端末に保存（クラウド接続が切れました）'); });
+  }catch(e){ clearTimeout(giveUp); setStatus('端末に保存'); }
+}
+function songHasContent(s){ return s.show||s.title||s.mNo||ink[s.id]?.strokes.length||s.rows.some(r=>r.section||r.cues.length); }
+
+/* ───────── 元に戻す ───────── */
+function pushUndo(){
+  undoStack.push({id:currentId, locked, song:JSON.stringify(song()), ink:JSON.stringify(inkOf(currentId))});
+  if(undoStack.length>80) undoStack.shift();
+}
+function undo(){
+  if(locked && !undoStack[undoStack.length-1]?.locked) return;
+  const u=undoStack.pop(); if(!u) return;
+  const i=songs.findIndex(s=>s.id===u.id); if(i<0) return;
+  if(locked){ ink[u.id]=JSON.parse(u.ink); currentId=u.id; touch('ink',u.id); renderAll(); return; }
+  const show=songs[i].show;  /* 公演の分け方は「元に戻す」の対象外 */
+  songs[i]=JSON.parse(u.song); if(show===undefined) delete songs[i].show; else songs[i].show=show;
+  ink[u.id]=JSON.parse(u.ink); currentId=u.id;
+  touch('song',u.id); touch('ink',u.id); renderAll();
+}
+
+/* ───────── 段の上の操作 ───────── */
+const sc=$('score');
+function pt(e){ const r=sc.getBoundingClientRect(); return {x:(e.clientX-r.left)/zoom-sc.clientLeft, y:(e.clientY-r.top)/zoom-sc.clientTop}; }
+function rowElAtY(y){ for(const el of document.querySelectorAll('.row')){ if(y>=el.offsetTop && y<el.offsetTop+el.offsetHeight) return el; } return null; }
+function rowOf(el){ return song().rows.find(r=>r.id===el.dataset.row); }
+function barAt(row,x){ const {g}=geom(song(),row); const lx=x-LEFT; return g.find(it=>lx>=it.x && lx<it.x+it.w)||null; }
+function snapQ(row,x){
+  const {g:all,width}=geom(song(),row); const g=all.filter(it=>!it.hide); const lx=x-LEFT;
+  if(lx<-24 || lx>width+12 || !g.length) return null;
+  let i=g.findIndex(it=>lx<it.x+it.w); if(i<0) i=g.length-1;
+  const it=g[i]; const beat=it.vis[Math.max(0,Math.min(it.vis.length-1,Math.floor((lx-it.x)/it.w*it.vis.length)))];
+  if(isCut(it.b,beat)) return null;
+  return {bar:it.b, beat, px:cueX(it,beat)};
+}
+const canDraw = e => e.pointerType==='pen' || e.pointerType==='mouse' || (e.pointerType==='touch' && fingerDraw);
+let gesture=null, lastPT='mouse';
+
+/* touchmove も止める：iPadは touchstart だけだと、ペンの線が途中で打ち切られることがある */
+['touchstart','touchmove'].forEach(type=>sc.addEventListener(type,e=>{
+  if(mode!=='pen' && mode!=='erase') return;
+  if([...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
+},{passive:false}));
+
+sc.addEventListener('pointerdown',e=>{
+  lastPT=e.pointerType; const p=pt(e);
+  if(mode==='pen'||mode==='erase'){
+    if(!canDraw(e)) return;
+    if(gesture && e.pointerType==='touch' && (gesture.type==='pen'||gesture.type==='erase')) return;
+    e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){}
+    if(mode==='pen'){
+      const el=rowElAtY(p.y); if(!el) return;
+      gesture={type:'pen',t:Date.now(),pt:e.pointerType,pid:e.pointerId,row:el.dataset.row,top:el.offsetTop,p:[r1(p.x),r1(p.y-el.offsetTop)],lx:p.x,ly:p.y};
+      clearLive(); paintLive();
+    }else{ gesture={type:'erase',t:Date.now(),pt:e.pointerType,pid:e.pointerId,did:false,lx:p.x,ly:p.y}; eraseAt(p,p); eraseCues(p,p); eraseSections(p,p); }
+    return;
+  }
+  const cueEl=e.target.closest('.cue');
+  if(cueEl && mode==='q'){
+    gesture={type:'cue',pid:e.pointerId,cueId:cueEl.dataset.cue,el:cueEl,rowEl:cueEl.closest('.row'),sx:e.clientX,sy:e.clientY,moved:false,to:null};
+    try{ cueEl.setPointerCapture(e.pointerId); }catch(_){}
+    return;
+  }
+  if(e.target.closest('button')) return;
+  const rowEl=e.target.closest('.row'); if(!rowEl) return;
+  if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false};
+});
+sc.addEventListener('pointermove',e=>{
+  if(!gesture || e.pointerId!==gesture.pid) return;
+  const G=gesture;
+  if(G.type==='pen'){
+    const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e]; if(!evs.length) evs.push(e);
+    for(const ev of evs){
+      const p=pt(ev); if(Math.hypot(p.x-G.lx,p.y-G.ly)<Math.max(0.3,0.7/zoom)) continue;
+      G.p.push(r1(p.x),r1(p.y-G.top)); G.lx=p.x; G.ly=p.y;
+    }
+    if(!liveReq) liveReq=requestAnimationFrame(paintLive);
+  }else if(G.type==='erase'){ const p=pt(e); eraseAt({x:G.lx,y:G.ly},p); eraseCues({x:G.lx,y:G.ly},p); eraseSections({x:G.lx,y:G.ly},p); G.lx=p.x; G.ly=p.y; }
+  else if(G.type==='cue'){
+    if(!G.moved && Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>6){ G.moved=true; G.el.classList.add('drag'); }
+    if(G.moved){ const t=snapQ(rowOf(G.rowEl),pt(e).x); if(t){ G.to=t; G.el.style.left=t.px+'px'; } }
+  }else if(G.type==='tapq'){ if(Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>10) G.dead=true; }
+
+});
+function endGesture(e,cancel){
+  if(!gesture || e.pointerId!==gesture.pid) return;
+  const G=gesture; gesture=null; const s=song(); clearLive();
+  if(G.type==='pen'){
+    if(!cancel){ const p=pt(e); if(Math.hypot(p.x-G.lx,p.y-G.ly)>=0.2) G.p.push(r1(p.x),r1(p.y-G.top)); }
+    /* ペンの線は、iPadに操作を打ち切られても捨てない */
+    else if(G.pt==='pen' && G.p.length>=8) cancel=false;
+    if(!cancel){ pushUndo(); inkOf(s.id).strokes.push({r:G.row,c:penColor,w:2.2,p:G.p}); saveInk(); }
+    drawInk();
+    if(!cancel){ const before=s.rows.length; pad(s); if(s.rows.length!==before) saveSong(); if(s.rows.length!==before || inkInSec(G.row)) renderRows(); }
+  }else if(G.type==='erase'){ if(G.did){ saveInk(); if(G.cued||G.sec) saveSong(); renderRows(); if(G.sec) textAfterErase(); else backFromErase(); } }
+  else if(G.type==='cue'){
+    G.el.classList.remove('drag');
+    if(cancel){ renderRows(); }
+    else if(G.moved){
+      const row=rowOf(G.rowEl); const c=row.cues.find(c=>c.id===G.cueId);
+      if(c && G.to){ pushUndo(); c.barId=G.to.bar.id; c.beat=G.to.beat; saveSong(); }
+      renderRows();
+    }else openCue(G.cueId);
+  }else if(G.type==='tapq'){ if(!cancel && !G.dead) addCue(G.rowEl,G.x); }
+
+  if(deferred){ deferred=false; renderAll(); }
+}
+sc.addEventListener('pointerup',e=>endGesture(e,false));
+sc.addEventListener('pointercancel',e=>endGesture(e,true));
+
+function addCue(rowEl,x){
+  const row=rowOf(rowEl); const t=snapQ(row,x); if(!t) return;
+  const same=row.cues.find(c=>c.barId===t.bar.id && c.beat===t.beat);
+  if(same){ openCue(same.id); return; }
+  pushUndo();
+  const c={id:uid(),barId:t.bar.id,beat:t.beat}; row.cues.push(c);
+  const label=insertLabel(song(),c); if(label) c.label=label; else delete c.label;
+  saveSong(); renderRows();
+}
+/* 後ろにQがある所へ置いたら割り込みQ。前の番号の小数（5と6の間なら 5.1, 5.2…）を付けて、ほかの番号は変えない。
+   一番後ろに置いたときは null（自動の連番） */
+function insertLabel(s,c){
+  const order=[];
+  shownRows(s).forEach(row=>{
+    const idx={}; row.bars.forEach((b,i)=>idx[b.id]=i);
+    row.cues.filter(q=>idx[q.barId]!=null && !isCut(row.bars[idx[q.barId]],q.beat))
+      .sort((a,b)=>(idx[a.barId]-idx[b.barId])||(a.beat-b.beat)).forEach(q=>order.push(q));
+  });
+  const i=order.indexOf(c); if(i<0 || i===order.length-1) return null;
+  c.label='-';  /* 数字でない番号にしておくと、ほかのQの番号が動かないまま数えられる */
+  const info=derive(s).cueInfo, str=q=>String(info[q.id]?.no), num=q=>parseFloat(str(q));
+  const places=q=>(str(q).split('.')[1]||'').length;
+  let a=0, p=0; for(let k=i-1;k>=0;k--){ if(!isNaN(num(order[k]))){ a=num(order[k]); p=places(order[k]); break; } }
+  const base=Math.floor(a+1e-6);
+  let next=num(order[i+1]); if(isNaN(next)) next=Infinity;
+  const limit=Math.min(next,base+1);
+  let v=null, d=Math.min(3,Math.max(1,p));  /* 前のQと同じ桁で続ける（8.10の次は8.11） */
+  for(;d<=3;d++){
+    const m=10**d, x=(Math.floor(a*m+1e-6)+1)/m;
+    if(x<limit-1e-9){ v=x; break; }
+  }
+  if(v===null){ d=3; v=(Math.floor(a*1000+1e-6)+1)/1000; }
+  /* 8.9 を超えそうになったら、8と9の間のQを頭から 8.01, 8.02… に付け直す */
+  if(v>base+0.9+1e-9){
+    const inGroup=q=>q===c || (Math.floor(num(q)+1e-6)===base && num(q)-base>1e-6);
+    let from=i, to=i;
+    while(from>0 && inGroup(order[from-1])) from--;
+    while(to<order.length-1 && inGroup(order[to+1])) to++;
+    const group=order.slice(from,to+1);
+    if(group.some(q=>q!==c && places(q)===1)){
+      const dd=group.length>99?3:2, m=10**dd;
+      group.forEach((q,k)=>q.label=((base*m+k+1)/m).toFixed(dd));
+      return c.label;
+    }
+  }
+  return v.toFixed(d);
+}
+/* 小数や手で入れた数字を外して、1から整数の連番に戻す */
+function sortCueNumbers(){
+  if(locked) return;
+  const s=song();
+  const list=s.rows.flatMap(r=>r.cues).filter(c=>/^\d+(\.\d+)?$/.test(c.label||''));
+  if(!list.length){ openSheet('<h3>Q番号は整数の連番です</h3><div class="acts"><button class="btn main" id="x">閉じる</button></div>',el=>el.querySelector('#x').onclick=()=>closeSheet(false)); return; }
+  confirmSheet('この曲のQ番号を、1から順の整数に振り直します。5.1などの小数や、手で入れた番号も置き換わります。','振り直す',()=>{
+    pushUndo(); list.forEach(c=>delete c.label); saveSong(); renderRows();
+  });
+}
+/* 点と線分の距離、線分どうしの距離（消しゴムを速く動かしても線を飛び越さないように） */
+function distPS(px,py,ax,ay,bx,by){
+  const dx=bx-ax, dy=by-ay, l=dx*dx+dy*dy;
+  const t=l?Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/l)):0;
+  return Math.hypot(px-ax-t*dx,py-ay-t*dy);
+}
+function distSS(a,b,cx,cy,dx,dy){
+  const side=(px,py,qx,qy,rx,ry)=>(qx-px)*(ry-py)-(qy-py)*(rx-px);
+  if(side(a.x,a.y,b.x,b.y,cx,cy)*side(a.x,a.y,b.x,b.y,dx,dy)<0 && side(cx,cy,dx,dy,a.x,a.y)*side(cx,cy,dx,dy,b.x,b.y)<0) return 0;
+  return Math.min(distPS(a.x,a.y,cx,cy,dx,dy), distPS(b.x,b.y,cx,cy,dx,dy), distPS(cx,cy,a.x,a.y,b.x,b.y), distPS(dx,dy,a.x,a.y,b.x,b.y));
+}
+/* a→b は消しゴムが前回の位置から今の位置まで通った線 */
+function eraseAt(a,b,tops=rowTops(),R=12){
+  const st=inkOf(currentId).strokes;
+  const keep=st.filter(k=>{ const top=tops[k.r]; if(top==null) return true; const p=k.p;
+    for(let i=0;i<p.length;i+=2){ const j=i+2<p.length?i+2:i; if(distSS(a,b,p[i],p[i+1]+top,p[j],p[j+1]+top)<R) return false; } return true; });
+  if(keep.length!==st.length){ if(!gesture.did){ pushUndo(); gesture.did=true; } inkOf(currentId).strokes=keep; drawInk(); }
+}
+
+/* ───────── 上のメモ欄の手書き ─────────
+   線は段と同じ形で ink[曲].strokes に入れる（r は 'memo-欄の名前'、x,y は枠の左上から） */
+const memoCanvases=[...document.querySelectorAll('[data-memo]')];
+const MEMO_W=440, MEMO_H=80, MEMO_R=22;
+/* 欄は座標を縮めて表示するので、線が細くならないように太くして描く */
+const memoStroke=(g,k)=>paintStroke(g,{c:k.c,w:k.w*1.8,p:k.p},0);
+function drawMemo(c){
+  const d=(window.devicePixelRatio||1)*zoom*((c.clientWidth||MEMO_W/2)/MEMO_W), g=c.getContext('2d');
+  if(c.width!==Math.round(MEMO_W*d)){ c.width=Math.round(MEMO_W*d); c.height=Math.round(MEMO_H*d); }
+  g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,MEMO_W,MEMO_H);
+  inkOf(currentId).strokes.filter(k=>k.r==='memo-'+c.dataset.memo).forEach(k=>memoStroke(g,k));
+}
+function drawMemos(){ memoCanvases.forEach(drawMemo); }
+memoCanvases.forEach(c=>{
+  const key=c.dataset.memo, rid='memo-'+key;
+  const at=e=>{ const r=c.getBoundingClientRect(), k=MEMO_W/r.width; return {x:(e.clientX-r.left)*k, y:(e.clientY-r.top)*k}; };
+  ['touchstart','touchmove'].forEach(type=>c.addEventListener(type,e=>{
+    if([...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
+  },{passive:false}));
+  c.addEventListener('pointerdown',e=>{
+    if((mode!=='pen' && mode!=='erase') || !canDraw(e) || (gesture && e.pointerType==='touch')) return;
+    e.preventDefault(); try{ c.setPointerCapture(e.pointerId); }catch(_){}
+    const p=at(e);
+    gesture={type:'memo',t:Date.now(),erase:mode==='erase',pid:e.pointerId,did:false,moved:false,sx:p.x,sy:p.y,lx:p.x,ly:p.y,p:[r1(p.x),r1(p.y)]};
+    if(gesture.erase) eraseAt(p,p,{[rid]:0},MEMO_R), drawMemo(c);
+  });
+  c.addEventListener('pointermove',e=>{
+    const G=gesture; if(!G || G.type!=='memo' || e.pointerId!==G.pid) return;
+    const p=at(e); if(Math.hypot(p.x-G.sx,p.y-G.sy)>8) G.moved=true;
+    if(G.erase){ eraseAt({x:G.lx,y:G.ly},p,{[rid]:0},MEMO_R); drawMemo(c); }
+    else{
+      let added=false;
+      const evs=e.getCoalescedEvents?e.getCoalescedEvents():[]; if(!evs.length) evs.push(e);
+      for(const ev of evs){
+        const q=at(ev), l=G.p.length; if(Math.hypot(q.x-G.p[l-2],q.y-G.p[l-1])<0.7) continue;
+        G.p.push(r1(q.x),r1(q.y)); added=true;
+      }
+      if(!added) return;
+      drawMemo(c); memoStroke(c.getContext('2d'),{c:penColor,w:2.2,p:G.p});
+    }
+    G.lx=p.x; G.ly=p.y;
+  });
+  const end=(e,cancel)=>{
+    const G=gesture; if(!G || G.type!=='memo' || e.pointerId!==G.pid) return;
+    gesture=null;
+    if(!G.erase){ if(!cancel){ pushUndo(); inkOf(currentId).strokes.push({r:rid,c:penColor,w:2.2,p:G.p}); saveInk(); } }
+    else if(G.did){ saveInk(); backFromErase(); }
+    else if(!cancel && !locked && song()[key]){ pushUndo(); song()[key]=''; saveSong(); $('f_'+key).value=''; renderTabs(); renderTimes(); if(key==='beatsPerBar') renderRows(); backFromErase(); } // 線に当たらなければ（タップでもなぞりでも）文字を空に
+    drawInk(); drawMemo(c);
+    if(deferred){ deferred=false; renderAll(); }
+  };
+  c.addEventListener('pointerup',e=>end(e,false));
+  c.addEventListener('pointercancel',e=>end(e,true));
+});
+
+/* ───────── 2本指でズームと移動 ───────── */
+let pinch=null;
+const twoFingers=e=>e.touches.length===2 && ![...e.touches].some(t=>t.touchType==='stylus');
+const spread=e=>{ const [a,b]=e.touches; return {d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY), x:(a.clientX+b.clientX)/2, y:(a.clientY+b.clientY)/2}; };
+/* 1本目の指で始まった操作は取り消す */
+function dropGesture(){
+  const G=gesture; if(!G) return; gesture=null; clearLive();
+  drawInk(); if(G.type==='cue') renderRows(); if(G.type==='memo') drawMemos();
+}
+/* 指が触れている間は #page を transform で動かすだけ（組み直さないので指についてくる）。
+   動かすのは実際にスクロールできる範囲だけにして、離したときはその位置のまま確定する（後から動かない）。 */
+let two=null, hold=false, penAt=0;
+['pointerdown','pointermove','pointerup'].forEach(type=>document.addEventListener(type,e=>{
+  if(e.pointerType==='pen' && (type!=='pointermove' || e.buttons)) penAt=Date.now();
+},true));
+/* 書いている途中や直後に手のひらが2点触れても、画面は動かさない */
+const penBusy=()=>(mode==='pen'||mode==='erase') && (Date.now()-penAt<600 || !!(gesture?.t && Date.now()-gesture.t>300));
+function startPinch(p){
+  const page=$('page'), wrap=$('wrap'), r=page.getBoundingClientRect(), o=$('zoomBox').getBoundingClientRect(), cs=getComputedStyle(wrap);
+  const padX=parseFloat(cs.paddingLeft)+parseFloat(cs.paddingRight);
+  pinch={d:p.d||1, z0:zoom, z:zoom, cx:(p.x-r.left)/zoom, cy:(p.y-r.top)/zoom, mx:p.x, my:p.y, req:0,
+    left0:o.left+wrap.scrollLeft, top0:o.top+window.scrollY, padX, padB:parseFloat(cs.paddingBottom),
+    w:Math.max(wrap.clientWidth-padX,$('score').offsetWidth), h:page.offsetHeight, viewW:wrap.clientWidth, viewH:document.documentElement.clientHeight};
+  page.style.willChange='transform'; $('zoomBox').style.overflow='';
+}
+/* 拡大率zのとき、2本指の下の場所を保てるスクロール位置（端を超える分は切り詰める） */
+function place(P,z){
+  const lim=(v,max)=>Math.max(0,Math.min(Math.max(0,max),v));
+  return { sx:lim(P.left0+P.cx*z-P.mx, P.padX+P.w*z-P.viewW), sy:lim(P.top0+P.cy*z-P.my, P.top0+P.h*z+P.padB-P.viewH) };
+}
+function pinchFrame(){
+  const P=pinch; if(!P) return; P.req=0;
+  const o=$('zoomBox').getBoundingClientRect(), q=place(P,P.z);
+  $('page').style.transform=`translate(${P.left0-q.sx-o.left}px,${P.top0-q.sy-o.top}px) scale(${P.z})`;
+}
+function endPinch(){
+  const P=pinch; if(!P) return; pinch=null; cancelAnimationFrame(P.req);
+  $('page').style.willChange='';
+  zoom=P.z<1.05?1:P.z;
+  const q=place(P,zoom);
+  applyZoom();
+  $('wrap').scrollLeft=q.sx; window.scrollTo(window.scrollX,q.sy);
+  sizeInk(); drawInk(); drawMemos();
+}
+$('wrap').addEventListener('touchstart',e=>{
+  if(e.touches.length===1){ endPinch(); two=null; hold=false; }
+  if(!twoFingers(e)) return;
+  e.preventDefault();
+  if(penBusy()) return;
+  dropGesture(); two=spread(e); hold=true;
+},{passive:false});
+$('wrap').addEventListener('touchmove',e=>{
+  /* 2本指の操作のあと、残った1本指でスクロールしないように、全部離れるまで止める */
+  if(hold || twoFingers(e)) e.preventDefault();
+  if(!two || !twoFingers(e)) return;
+  const p=spread(e);
+  if(!pinch){
+    if(Math.hypot(p.x-two.x,p.y-two.y)<14 && Math.abs(p.d-two.d)<14) return; // 少し触れただけでは動かさない
+    startPinch(p);
+  }
+  pinch.z=Math.max(1,Math.min(3,pinch.z0*p.d/pinch.d)); pinch.mx=p.x; pinch.my=p.y;
+  if(!pinch.req) pinch.req=requestAnimationFrame(pinchFrame);
+},{passive:false});
+['touchend','touchcancel'].forEach(type=>$('wrap').addEventListener(type,e=>{
+  if(e.touches.length<2){ endPinch(); two=null; }
+  if(!e.touches.length) hold=false;
+}));
+/* ペン・消しゴム中の指1本スクロール。ブラウザ任せだと手のひらでも動くので、ここで動かす。
+   ペンを使っている最中と直後は反応せず、12px動くまでは動かさない。「指・社外ペンでも書く」がオンのときは指は書く。 */
+let one=null, glide=0;
+const stopGlide=()=>{ cancelAnimationFrame(glide); glide=0; };
+const scrollByXY=(dx,dy)=>{ $('wrap').scrollLeft+=dx; window.scrollBy(0,dy); };
+document.addEventListener('touchstart',stopGlide,{capture:true,passive:true});
+$('wrap').addEventListener('touchstart',e=>{
+  one=null;
+  const t=e.touches[0];
+  if(e.touches.length!==1 || t.touchType==='stylus' || fingerDraw || (mode!=='pen' && mode!=='erase') || penBusy() || e.target.closest?.('button,input')) return;
+  one={id:t.identifier, x:t.clientX, y:t.clientY, at:e.timeStamp, vx:0, vy:0, on:false};
+},{passive:true});
+$('wrap').addEventListener('touchmove',e=>{
+  if(!one) return;
+  const t=e.touches[0];
+  if(e.touches.length!==1 || t.identifier!==one.id || penBusy()){ one=null; return; }
+  e.preventDefault();
+  if(!one.on){
+    if(Math.hypot(t.clientX-one.x,t.clientY-one.y)<12) return;
+    one.on=true; one.x=t.clientX; one.y=t.clientY; one.at=e.timeStamp; return;
+  }
+  const dx=one.x-t.clientX, dy=one.y-t.clientY, dt=Math.max(8,e.timeStamp-one.at);
+  scrollByXY(dx,dy);
+  one.vx=dx/dt; one.vy=dy/dt; one.x=t.clientX; one.y=t.clientY; one.at=e.timeStamp;
+},{passive:false});
+$('wrap').addEventListener('touchend',e=>{
+  const O=one; one=null;
+  if(!O || !O.on || e.touches.length || e.timeStamp-O.at>80) return;
+  /* 指を離したあと少し滑らせる */
+  let vx=O.vx*16, vy=O.vy*16;
+  const step=()=>{ scrollByXY(vx,vy); vx*=0.94; vy*=0.94; glide=Math.hypot(vx,vy)>0.8?requestAnimationFrame(step):0; };
+  glide=requestAnimationFrame(step);
+});
+$('wrap').addEventListener('touchcancel',()=>{ one=null; });
+['gesturestart','gesturechange'].forEach(type=>$('wrap').addEventListener(type,e=>e.preventDefault()));
+$('zoomReset').onclick=()=>{ zoom=1; applyZoom(); sizeInk(); drawInk(); drawMemos(); $('wrap').scrollLeft=0; };
+
+/* 消しゴムが通った所のQを消す */
+function eraseCues(a,b){
+  if(locked) return;
+  const G=gesture; const hit=new Set();
+  document.querySelectorAll('.cue').forEach(el=>{
+    const top=el.closest('.row').offsetTop+CUE_Y;
+    if(distPS(parseFloat(el.style.left),top,a.x,a.y,b.x,b.y)<15) hit.add(el.dataset.cue);
+  });
+  if(!hit.size) return;
+  if(!G.did){ pushUndo(); G.did=true; }
+  G.cued=true; removeCues(hit);
+}
+function removeCues(ids){ song().rows.forEach(r=>{ r.cues=r.cues.filter(c=>!ids.has(c.id)); }); renderRows(); }
+/* 消しゴムが通った段のセクション名を消す */
+function eraseSections(a,b){
+  if(locked) return;
+  const G=gesture, n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/4)), hit=[];
+  document.querySelectorAll('.row').forEach(el=>{
+    const row=rowOf(el); if(!row?.section) return;
+    for(let i=0;i<=n;i++){ if(inSec(a.x+(b.x-a.x)*i/n, a.y+(b.y-a.y)*i/n-el.offsetTop)){ hit.push(row); break; } }
+  });
+  if(!hit.length) return;
+  if(!G.did){ pushUndo(); G.did=true; }
+  G.sec=true; hit.forEach(r=>r.section=''); renderRows();
+}
+/* 指のタップ（「指でも書く」がオフのとき） */
+sc.addEventListener('click',e=>{
+  const el=e.target.closest('.cue'); if(locked || mode!=='erase' || lastPT!=='touch' || !el || fingerDraw) return;
+  pushUndo(); removeCues(new Set([el.dataset.cue])); saveSong(); backFromErase();
+});
+
+/* ボタン（段番号・セクション・＋） */
+sc.addEventListener('click',e=>{
+  if((mode==='pen'||mode==='erase') && lastPT!=='touch') return;
+  const b=e.target.closest('[data-act]'); if(!b || locked) return;
+  const rowEl=b.closest('.row'); const row=rowOf(rowEl);
+  if(b.dataset.act==='sec' && mode==='erase' && row.section){ pushUndo(); row.section=''; saveSong(); renderRows(); textAfterErase(); return; }
+  if(b.dataset.act==='sec') openSection(row);
+  if(b.dataset.act==='plus') openPlus(row);
+  if(b.dataset.act==='nbars') openBars(row);
+  if(b.dataset.act==='back8'){ pushUndo(); resetBars(row); saveSong(); renderRows(); }
+  if(b.dataset.act==='rowmenu') openRowMenu(row);
+});
+
+/* ───────── シート（入力パネル） ───────── */
+let sheetOpen=false, onClose=null, openedAt=0;
+function openSheet(html,bind,close){
+  $('sheet').innerHTML=html; $('sheet').classList.add('on'); $('veil').classList.add('on'); sheetOpen=true; onClose=close||null; openedAt=performance.now();
+  const sh=$('sheet'); sh.style.pointerEvents='none'; setTimeout(()=>{ sh.style.pointerEvents=''; },420);
+  bind && bind($('sheet'));
+}
+function closeSheet(save=true){
+  if(!sheetOpen) return; const f=onClose; onClose=null; sheetOpen=false;
+  $('sheet').classList.remove('on'); $('veil').classList.remove('on');
+  if(save && f) f();
+  if(deferred){ deferred=false; renderAll(); }
+}
+$('veil').addEventListener('click',()=>{ if(performance.now()-openedAt>450) closeSheet(true); });
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && sheetOpen) closeSheet(true);
+  if((e.metaKey||e.ctrlKey) && !e.shiftKey && e.key.toLowerCase()==='z' && !sheetOpen && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)){ e.preventDefault(); undo(); }
+});
+
+function appendMark(v,tok){
+  v=v.replace(/\s+$/,''); if(!v) return tok;
+  const last=v.split(/\s+/).pop(); return v+(last===tok?' ':'  ')+tok;
+}
+function openCue(cueId){
+  const s=song(); let row=null,c=null;
+  for(const r of s.rows){ const f=r.cues.find(x=>x.id===cueId); if(f){ row=r; c=f; break; } }
+  if(!c) return;
+  const info=derive(s).cueInfo[cueId]||{};
+  openSheet(`
+    <h3>Q ${esc(info.no)}${info.sec?`<span style="font-weight:400;color:#7b818c;font-size:15px">　${esc(info.sec)}</span>`:''}</h3>
+    <div class="fld">Q番号（空欄なら自動の連番。41.1や14.5のような番号はここに）<input type="text" id="cqNo" inputmode="decimal" placeholder="${esc(c.label?'':info.no)}" value="${esc(c.label||'')}"></div>
+    <div class="fld">ネーム<input type="text" id="cqName" value="${esc(info.name)}" autocomplete="off"></div>
+    <div class="chips">${MARKS.map(m=>`<button class="chip" data-mark="${esc(m)}">${esc(m)}</button>`).join('')}
+      <button class="chip" data-sp>␣␣</button><button class="chip" data-bs>⌫</button><button class="chip" data-def>初期値に戻す</button></div>
+    <div class="acts"><button class="btn warn" id="cqDel">このQを消す</button><button class="btn main" id="cqOk">完了</button></div>`,
+  el=>{
+    const nm=el.querySelector('#cqName');
+    el.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>{ nm.value=appendMark(nm.value,b.dataset.mark); });
+    el.querySelector('[data-sp]').onclick=()=>{ nm.value=nm.value.replace(/\s+$/,'')+'  '; nm.focus(); };
+    el.querySelector('[data-bs]').onclick=()=>{ nm.value=nm.value.replace(/\s*\S+\s*$/,''); };
+    el.querySelector('[data-def]').onclick=()=>{ nm.value=info.def; nm.dataset.reset='1'; };
+    el.querySelector('#cqDel').onclick=()=>{ pushUndo(); row.cues=row.cues.filter(x=>x.id!==cueId); saveSong(); closeSheet(false); renderRows(); };
+    el.querySelector('#cqOk').onclick=()=>closeSheet(true);
+    nm.addEventListener('keydown',e=>{ if(e.key==='Enter') closeSheet(true); });
+  },
+  ()=>{
+    const no=$('cqNo').value.trim(); const nm=$('cqName');
+    const newLabel=no||undefined;
+    let newName = c.name;
+    if(nm.dataset.reset==='1' && nm.value===info.def) newName=undefined;
+    else if(nm.value!==info.name) newName=nm.value;
+    if(newLabel!==c.label || newName!==c.name){
+      pushUndo(); if(newLabel) c.label=newLabel; else delete c.label;
+      if(newName===undefined) delete c.name; else c.name=newName;
+      saveSong(); renderRows();
+    }
+  });
+}
+function openSection(row){
+  openSheet(`
+    <h3>セクション名</h3>
+    <div class="fld">空欄にすると、上の段の続き（↓）になります<input type="text" id="secIn" value="${esc(row.section)}" autocomplete="off"></div>
+    ${SECTIONS.map(line=>`<div class="chips">${line.map(t=>`<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}
+    <div class="acts"><button class="btn" id="secCont">↓ 続きにする</button><button class="btn main" id="secOk">決定</button></div>`,
+  el=>{
+    const inp=el.querySelector('#secIn');
+    el.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{ inp.value=b.dataset.t; closeSheet(true); });
+    el.querySelector('#secCont').onclick=()=>{ inp.value=''; closeSheet(true); };
+    el.querySelector('#secOk').onclick=()=>closeSheet(true);
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter') closeSheet(true); });
+  },
+  ()=>{ const v=$('secIn').value.trim(); if(v!==row.section){ pushUndo(); row.section=v; saveSong(); renderRows(); } });
+}
+/* iPadの手書き変換は「9」を「q」と読むことがあるので、数字の欄では9に直す */
+const fix9=v=>String(v).replace(/[qQｑＱ]/g,'9');
+function parseAdd(raw){
+  const t=fix9(raw||'').trim().replace(/(\d)(\/+)/g,'$1 $2').split(/\s+/).filter(Boolean);
+  let full=0, beats=[];
+  for(const x of t){ if(/^\d+$/.test(x)) full+=parseInt(x,10); else if(/^\/+$/.test(x)) beats.push(x.length); else return null; }
+  if(!full && !beats.length) return null; return {full,beats};
+}
+/* 段を「小節＋端数の拍」にする。残る小節のQは残し、端数は段の最後に置く */
+const barsLabel=(s,row)=>countLabel(s,row).replace(/\s+/g,'');
+const barsShape=row=>JSON.stringify(row.bars.map(b=>[b.beats,!!b.off,b.cut||0]));
+function setBars(row,full,beats){
+  const keep=row.bars.filter(b=>b.beats==null).slice(0,full); keep.forEach(b=>{ b.off=false; delete b.cut; });
+  if(keep.length<full) keep.push(...newBars(full-keep.length));
+  const old=row.bars.filter(b=>b.beats!=null);
+  beats.forEach((n,i)=>keep.push(old[i]?.beats===n ? old[i] : {id:uid(),beats:n,off:false}));
+  const ids=new Set(keep.map(b=>b.id)); row.bars=keep; row.cues=row.cues.filter(c=>ids.has(c.barId));
+}
+function openBars(row){
+  const s=song(), now=rowChanged(row)?barsLabel(s,row):'';
+  openSheet(`
+    <h3>この段の小節数</h3>
+    ${[0,8].map(from=>`<div class="chips">${[1,2,3,4,5,6,7,8].map(i=>`<button class="chip" data-n="${from+i}">${from+i}</button>`).join('')}</div>`).join('')}
+    <div class="fld">端数の拍があるときや17小節以上は、ここに入力（例：2// は2小節と2拍）<input type="text" id="nbIn" value="${esc(now)}" inputmode="decimal" autocomplete="off"></div>
+    <div class="chips"><button class="chip" data-beat>／ 1拍足す</button><button class="chip" data-clear>入力を消す</button></div>
+    <p style="margin:6px 0 0;font-size:13px;color:#5a6170">短くすると、なくなる小節のQも消えます（「元に戻す」で戻せます）。</p>
+    <div class="acts"><button class="btn" id="nbNo">やめる</button><button class="btn" id="nbEnd">${row.end?'ENDを外す':'END（この段で曲が終わる）'}</button><button class="btn main" id="nbOk">決定</button></div>`,
+  el=>{
+    const inp=el.querySelector('#nbIn');
+    inp.addEventListener('input',()=>{ const v=fix9(inp.value); if(v!==inp.value) inp.value=v; });
+    const apply=v=>{
+      const r=parseAdd(String(v).replace(/／/g,'/'));
+      if(!r || r.full>64){ inp.style.borderColor='#d9381e'; return; }
+      closeSheet(false);
+      const next=JSON.parse(JSON.stringify(row)); setBars(next,r.full,r.beats);
+      if(barsShape(next)===barsShape(row)) return;
+      pushUndo(); row.bars=next.bars; row.cues=next.cues; saveSong(); renderRows();
+    };
+    el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>apply(b.dataset.n));
+    el.querySelector('[data-beat]').onclick=()=>{ inp.value+='/'; };
+    el.querySelector('[data-clear]').onclick=()=>{ inp.value=''; };
+    el.querySelector('#nbNo').onclick=()=>closeSheet(false);
+    el.querySelector('#nbOk').onclick=()=>apply(inp.value);
+    el.querySelector('#nbEnd').onclick=()=>{
+      closeSheet(false); pushUndo();
+      /* 入力欄の小節数を変えていたら、それも反映する */
+      const r=inp.value!==now && parseAdd(inp.value); if(r && r.full<=64) setBars(row,r.full,r.beats);
+      const on=!row.end; s.rows.forEach(x=>delete x.end); if(on) row.end=true;
+      pad(s); saveSong(); renderRows();
+    };
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter') apply(inp.value); });
+  });
+}
+function openPlus(row){
+  openSheet(`
+    <h3>小節を足す</h3>
+    <div class="fld">「1」で1小節、「1 //」で1小節＋2拍、「//」で2拍だけ<input type="text" id="addIn" placeholder="1 //" autocomplete="off"></div>
+    <div class="chips"><button class="chip" data-v="1">1</button><button class="chip" data-v="2">2</button><button class="chip" data-v="4">4</button><button class="chip" data-v="/">/</button><button class="chip" data-v="//">//</button><button class="chip" data-v="///">///</button></div>
+    <p id="addErr" style="color:#a1260f;min-height:1.4em;margin:4px 0"></p>
+    <div class="acts"><button class="btn" id="addCancel">やめる</button><button class="btn main" id="addOk">足す</button></div>`,
+  el=>{
+    const inp=el.querySelector('#addIn');
+    el.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; inp.value=(inp.value.trim()+(inp.value.trim()?' ':'')+v); });
+    const go=()=>{ const r=parseAdd(inp.value); if(!r){ el.querySelector('#addErr').textContent='「1」「1 //」「//」のように入れてください'; return; }
+      pushUndo(); row.bars.push(...newBars(r.full)); r.beats.forEach(n=>row.bars.push({id:uid(),beats:n,off:false})); saveSong(); closeSheet(false); renderRows(); };
+    el.querySelector('#addOk').onclick=go; el.querySelector('#addCancel').onclick=()=>closeSheet(false);
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
+  });
+}
+function openRowMenu(row){
+  const s=song(); const i=s.rows.indexOf(row);
+  openSheet(`
+    <h3>${i+1}段目</h3>
+    <div class="acts" style="flex-direction:column;align-items:stretch">
+      <button class="btn" data-a="above">上に段を入れる</button>
+      <button class="btn" data-a="below">下に段を入れる</button>
+      <button class="btn" data-a="reset">8小節に戻す（消した小節・足した小節を元に）</button>
+      <button class="btn warn" data-a="del">この段を消す</button>
+      <button class="btn" data-a="close">閉じる</button>
+    </div>`,
+  el=>{
+    el.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{
+      const a=b.dataset.a; if(a==='close'){ closeSheet(false); return; }
+      if(a==='del'){ confirmSheet('この段を消します。Qとペンの書き込みも消えます。','消す',()=>{ pushUndo(); s.rows.splice(s.rows.indexOf(row),1); inkOf(s.id).strokes=inkOf(s.id).strokes.filter(k=>k.r!==row.id); saveSong(); saveInk(); renderRows(); }); return; }
+      pushUndo();
+      if(a==='above') s.rows.splice(s.rows.indexOf(row),0,newRow());
+      if(a==='below'){ const n=newRow(); if(row.end){ delete row.end; n.end=true; } s.rows.splice(s.rows.indexOf(row)+1,0,n); }
+      if(a==='reset') resetBars(row);
+      saveSong(); closeSheet(false); renderRows();
+    });
+  });
+}
+function confirmSheet(msg,label,yes){
+  openSheet(`<h3>確認</h3><p>${esc(msg)}</p><div class="acts"><button class="btn" id="cfNo">やめる</button><button class="btn warn" id="cfYes" style="margin-left:auto">${esc(label)}</button></div>`,
+  el=>{ el.querySelector('#cfNo').onclick=()=>closeSheet(false); el.querySelector('#cfYes').onclick=()=>{ closeSheet(false); yes(); }; });
+}
+
+/* ───────── ヘッダーと曲タブ ───────── */
+['mNo','title','bpm','beatsPerBar','key','memberEtc','setEtc','itemEtc'].forEach(k=>{
+  $('f_'+k).addEventListener('input',e=>{
+    const s=song();
+    if((k==='bpm'||k==='beatsPerBar') && fix9(e.target.value)!==e.target.value) e.target.value=fix9(e.target.value);
+    if(k==='beatsPerBar'){ const v=parseInt(e.target.value,10); s.beatsPerBar=v>0&&v<13?v:(e.target.value.trim()?4:''); renderRows(); }
+    else s[k]=e.target.value;
+    if(k==='mNo'||k==='title') renderTabs();
+    if(k==='bpm'||k==='beatsPerBar') renderTimes();
+    saveSong();
+  });
+});
+$('tabs').addEventListener('click',e=>{
+  const b=e.target.closest('[data-song]'); if(!b) return;
+  if(b.dataset.song==='show'){ openShows(); return; }
+  if(b.dataset.song==='+'){ if(locked) return; const s=newSong(); s.show=showOf(song()); songs.push(s); currentId=s.id; touch('song',s.id); touch('meta','x'); renderAll(); return; }
+  if(b.dataset.song===currentId){ openSongMenu(); return; }
+  currentId=b.dataset.song; saveLocal(); renderAll();
+});
+function goShow(n){
+  const list=showSongs(n); if(!list.length) return;
+  currentId=(list.find(s=>s.id===lastInShow[n])||list[0]).id; saveLocal(); closeSheet(false); renderAll();
+}
+function openShows(){
+  const cur=showOf(song());
+  openSheet(`<h3>公演</h3>
+    <div class="acts showlist" style="flex-direction:column;align-items:stretch">
+      ${showNames().map((n,i)=>`<button class="btn${n===cur?' cur':''}" data-show="${i}">${esc(showLabel(n))}（${showSongs(n).length}曲）</button>`).join('')}
+    </div>
+    <div class="acts" style="flex-direction:column;align-items:stretch">
+      ${locked?'':`<button class="btn" id="shNew">＋ 新しい公演</button>
+      <button class="btn" id="shName">「${esc(showLabel(cur))}」の名前を変える</button>
+      <button class="btn" id="shMove">開いている曲を別の公演へ移す</button>`}
+      <button class="btn" id="shClose">閉じる</button></div>`,
+  el=>{
+    const names=showNames();
+    el.querySelectorAll('[data-show]').forEach(b=>b.onclick=()=>goShow(names[+b.dataset.show]));
+    el.querySelector('#shClose').onclick=()=>closeSheet(false);
+    if(locked) return;
+    el.querySelector('#shNew').onclick=()=>askShowName('新しい公演','',name=>{
+      if(showSongs(name).length) return goShow(name);
+      const s=newSong(); s.show=name; songs.push(s); currentId=s.id; touch('song',s.id); touch('meta','x'); closeSheet(false); renderAll();
+    });
+    el.querySelector('#shName').onclick=()=>askShowName('公演の名前を変える',cur,name=>{
+      if(name===cur) return closeSheet(false);
+      const apply=()=>{ showSongs(cur).forEach(s=>{ s.show=name; touch('song',s.id); }); closeSheet(false); renderAll(); };
+      if(showSongs(name).length) confirmSheet(`「${name}」という公演がすでにあります。曲を1つの公演にまとめますか？`,'まとめる',apply);
+      else apply();
+    });
+    el.querySelector('#shMove').onclick=()=>openMove();
+  });
+}
+function askShowName(title,value,done){
+  openSheet(`<h3>${title}</h3>
+    <div class="fld">公演の名前<input type="text" id="shIn" value="${esc(value)}" autocomplete="off"></div>
+    <div class="acts"><button class="btn" id="shNo">やめる</button><button class="btn main" id="shOk">決定</button></div>`,
+  el=>{
+    const inp=el.querySelector('#shIn');
+    const ok=()=>{ const v=inp.value.trim(); if(v) done(v); else inp.focus(); };
+    el.querySelector('#shNo').onclick=()=>closeSheet(false);
+    el.querySelector('#shOk').onclick=ok;
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter') ok(); });
+  });
+}
+function openMove(){
+  const s=song(), names=showNames().filter(n=>n!==showOf(s));
+  const move=name=>{ s.show=name; touch('song',s.id); closeSheet(false); renderAll(); };
+  openSheet(`<h3>M${esc(s.mNo||'?')} ${esc(s.title)||'(無題)'} の移し先</h3>
+    <div class="acts showlist" style="flex-direction:column;align-items:stretch">
+      ${names.map((n,i)=>`<button class="btn" data-to="${i}">${esc(showLabel(n))}</button>`).join('')}
+      <button class="btn" id="mvNew">＋ 新しい公演へ</button>
+      <button class="btn" id="mvNo">やめる</button></div>`,
+  el=>{
+    el.querySelectorAll('[data-to]').forEach(b=>b.onclick=()=>move(names[+b.dataset.to]));
+    el.querySelector('#mvNew').onclick=()=>askShowName('新しい公演へ移す','',move);
+    el.querySelector('#mvNo').onclick=()=>closeSheet(false);
+  });
+}
+function openSongMenu(){
+  if(locked) return;
+  const s=song();
+  openSheet(`<h3>M${esc(s.mNo||'?')} ${esc(s.title)||'(無題)'}</h3>
+    <div class="acts" style="flex-direction:column;align-items:stretch">
+      <button class="btn" data-a="left">← 前へ移動</button><button class="btn" data-a="right">後ろへ移動 →</button>
+      <button class="btn" data-a="dup">この曲を複製</button>
+      ${songs.length>1?'<button class="btn warn" data-a="del">この曲を削除</button>':''}
+      <button class="btn" data-a="close">閉じる</button></div>`,
+  el=>el.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{
+    const a=b.dataset.a, i=songs.indexOf(s);
+    if(a==='close') return closeSheet(false);
+    if(a==='del') return confirmSheet('この曲を削除します。元に戻せません。','削除',()=>{ songs.splice(songs.indexOf(s),1); delete ink[s.id]; currentId=(songs.slice(0,i).reverse().find(x=>showOf(x)===showOf(s)) || showSongs(showOf(s))[0] || songs[Math.max(0,i-1)]).id; touch('del',s.id); touch('meta','x'); undoStack=undoStack.filter(u=>u.id!==s.id); renderAll(); });
+    /* 前後の移動は、同じ公演の曲の中で */
+    const same=showSongs(showOf(s)), k=same.indexOf(s);
+    const to = a==='left' ? same[k-1] : a==='right' ? same[k+1] : null;
+    if(to){ const j=songs.indexOf(to); songs.splice(i,1); songs.splice(j,0,s); }
+    if(a==='dup'){ const c=clone(s); c.id=uid(); c.title=(c.title||'')+' のコピー'; const map={}; c.rows.forEach(r=>{ const o=r.id; r.id=uid(); map[o]=r.id; }); songs.splice(i+1,0,c); ink[c.id]={strokes:inkOf(s.id).strokes.map(k=>({...k,r:map[k.r]||k.r})),v:2}; currentId=c.id; touch('song',c.id); touch('ink',c.id); }
+    touch('meta','x'); closeSheet(false); renderAll();
+  }));
+}
+
+/* ───────── ツールバー ───────── */
+/* 曲名などの欄にカーソルが残ると、iPadで編集メニュー（カット・コピー…）が何度も出るので、欄の外を触ったら外す。
+   段の上のペン操作は preventDefault するため、自然には外れない。入力シートの中は対象外。 */
+document.addEventListener('pointerdown',e=>{
+  const a=document.activeElement;
+  if(!a || !/^(INPUT|TEXTAREA)$/.test(a.tagName) || a.closest('.sheet')) return;
+  if(e.target.closest('input,textarea,label,.sheet')) return;
+  a.blur(); window.getSelection()?.removeAllRanges();
+},true);
+const isField=t=>!!(t && t.nodeType===1 && t.closest('input,textarea'));
+['selectstart','contextmenu'].forEach(type=>document.addEventListener(type,e=>{ if(!isField(e.target)) e.preventDefault(); }));
+function setMode(m){ if(locked && m!=='pen' && m!=='erase') return; const was=mode; if(m==='erase' && mode!=='erase') prevMode=mode; mode=m; renderMode(); if((was==='text')!==(m==='text')) renderRows(); }
+/* 段のセクション名の欄。入力中は描き直さない（描き直すと入力が途切れる） */
+sc.addEventListener('focusin',e=>{ if(e.target.matches('input[data-sec]')) e.target.dataset.fresh='1'; });
+sc.addEventListener('input',e=>{
+  const i=e.target; if(!i.matches('input[data-sec]')) return;
+  if(i.dataset.fresh){ pushUndo(); delete i.dataset.fresh; }
+  rowOf(i.closest('.row')).section=i.value.trim(); i.classList.toggle('blank',!i.value.trim()); saveSong();
+});
+sc.addEventListener('keydown',e=>{ if(e.key==='Enter' && e.target.matches('input[data-sec]')) e.target.blur(); });
+/* 欄から抜けたら、Qのネームや「↓」を描き直す（次の欄へ移ったときは待つ） */
+sc.addEventListener('focusout',e=>{
+  if(!e.target.matches('input[data-sec]')) return;
+  setTimeout(()=>{ if(!gesture && !document.activeElement?.matches('input[data-sec]')) renderRows(); },250);
+});
+/* 消しゴムは1回使ったら直前のツールに戻る。直後の click が戻った先のモードで動かないよう少し待つ */
+function textAfterErase(){ setTimeout(()=>{ if(mode==='erase') setMode('text'); },60); }
+function backFromErase(){ setTimeout(()=>{ if(mode==='erase') setMode(prevMode); },60); }
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode==='erase' && mode==='erase' ? prevMode : b.dataset.mode));
+document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ penColor=b.dataset.color; if(mode!=='pen') mode='pen'; renderMode(); });
+$('fingerBtn').onclick=()=>{ fingerDraw=!fingerDraw; try{ localStorage.setItem(FINGER_KEY,fingerDraw?'1':''); }catch(e){} renderMode(); };
+$('undoBtn').onclick=undo;
+$('sortBtn').onclick=sortCueNumbers;
+$('lockBtn').onclick=()=>{
+  locked=!locked; try{ localStorage.setItem(LOCK_KEY,locked?'1':''); }catch(e){}
+  document.activeElement?.blur?.();
+  if(locked){ prevMode='pen'; if(mode!=='erase') mode='pen'; }
+  renderMode(); renderRows();
+};
+
+/* ───────── A4のPDF（ページの中で作る。16段で1枚） ───────── */
+const PDF_ROWS=16;
+const FONT='"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif';
+function drawText(g,t,x,y,size,color,align,maxW,bold){
+  g.fillStyle=color; g.textAlign=align||'left'; g.textBaseline='middle';
+  g.font=`${bold?'700 ':''}${size}px ${FONT}`;
+  if(maxW){ const w=g.measureText(t).width; if(w>maxW) g.font=`${bold?'700 ':''}${size*maxW/w}px ${FONT}`; }
+  g.fillText(t,x,y);
+}
+function drawLine(g,x1,y1,x2,y2,color,w,dash){
+  g.strokeStyle=color; g.lineWidth=w; g.lineCap='butt'; g.setLineDash(dash||[]);
+  g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.stroke(); g.setLineDash([]);
+}
+/* 紙の箱譜の用紙の寸法に合わせる。単位はpt。
+   段は画面の座標のまま、小節線の高さ(LINE_Y)を紙の線の位置に重ねて描く。手書きも同じ位置関係になる。 */
+const PW=595.28, PH=841.89;
+const FORM={ k:44.9/BAR_W,   /* 画面の1px = 何ptか（1小節 44.9pt） */
+  barX:148,                   /* 小節線の左端（小節数の数字との間を2拍分空ける） */
+  line1:145.5, pitch:39.9 };  /* 1段目の線の高さと段の間隔 */
+function drawRowPdf(g,s,row,ri,info){
+  const {g:bars,width}=geom(s,row), y=LINE_Y, T=11.4;
+  drawText(g,String(ri+1),9,y+6,11.4,'#000','center');
+  const ci0=info.rowInfo[row.id]||{};
+  const secTxt=row.section || (ci0.cont && !inkInSec(row.id)?'↓':'');
+  g.strokeStyle='#000'; g.lineWidth=1.1; g.strokeRect(31.5,y-11.4,68.5,22.8);
+  if(secTxt) drawText(g,secTxt,66,y+0.5,15.5,'#000','center',63);
+  if(rowChanged(row)) drawText(g,barsLabel(s,row),112,y+0.5,15,'#000','center',28);
+  drawLine(g,LEFT,y,LEFT+width,y,'#000',1.1);
+  drawLine(g,LEFT,y-T,LEFT,y+T,'#000',1.1);
+  bars.forEach(it=>{
+    if(it.hide) return;
+    const x=LEFT+it.x+it.w;
+    drawLine(g,x,y-T,x,y+T,'#000',1.1,(it.b.beats!=null||it.b.cut?.length)?[3,3]:null);
+    if(it.b.note) drawText(g,it.b.note,LEFT+it.x+2,y+9,10,'#333');
+  });
+  if(row.end){
+    const x=LEFT+width;
+    drawLine(g,x-5,y-T,x-5,y+T,'#000',1.1);
+    g.fillStyle='#000'; g.fillRect(x-2,y-T,4,T*2);
+    drawText(g,'END',x+9,y,15,'#000','left',0,true);
+  }
+  const byId={}; bars.forEach(it=>byId[it.b.id]=it);
+  row.cues.forEach(c=>{
+    const it=byId[c.barId]; if(!it || !it.vis.includes(c.beat)) return; const ci=info.cueInfo[c.id]||{};
+    const x=cueX(it,c.beat), cy=y-15;
+    g.beginPath(); g.arc(x,cy,14,0,Math.PI*2); g.fillStyle='#fff'; g.fill(); g.strokeStyle='#0a7cff'; g.lineWidth=1.4; g.stroke();
+    drawText(g,String(ci.no),x,cy+0.5,15,'#0a7cff','center',23);
+    if(c.name) drawText(g,c.name,x+17,cy,12,'#333','left',120);
+  });
+}
+/* 上の表。1枚目はすべて、2枚目以降は M/No. と曲名だけを入れる */
+function drawHeadPdf(g,s,strokes,page,pages){
+  const X=v=>v*0.72;  /* 測った画像(100dpi)の位置 → pt */
+  const box=(x1,y1,x2,y2)=>{ g.strokeStyle='#000'; g.lineWidth=0.6; g.setLineDash([]); g.strokeRect(X(x1),X(y1),X(x2-x1),X(y2-y1)); };
+  const label=(t,x1,y1,x2,y2)=>{ box(x1,y1,x2,y2); drawText(g,t,X((x1+x2)/2),X((y1+y2)/2),8.6,'#000','center',X(x2-x1)-3,true); };
+  const first=page===0;
+  const value=(key,x1,y1,x2,y2,size,always,text)=>{
+    box(x1,y1,x2,y2);
+    if(!first && !always) return;
+    const x=X(x1), y=X(y1), w=X(x2-x1), h=X(y2-y1);
+    const v=text??String(s[key]??''); if(v) drawText(g,v,x+w/2,y+h/2,size,'#000','center',w-6);
+    const st=strokes.filter(t=>t.r==='memo-'+key); if(!st.length) return;
+    /* 欄の手書きは、書いた範囲がますに収まる大きさにする */
+    let mx=1; st.forEach(t=>{ for(let i=0;i<t.p.length;i+=2) mx=Math.max(mx,t.p[i]+4); });
+    const k=Math.min(h/MEMO_H,w/mx);
+    g.save(); g.translate(x,y+(h-MEMO_H*k)/2); g.scale(k,k); st.forEach(t=>memoStroke(g,t)); g.restore();
+  };
+  box(48,40,754,145);  /* 外側の二重線 */
+  label('M/No.',50,42,94,66); value('mNo',94,42,191,66,12,true);
+  label('Key',192,42,238,66); value('key',238,42,440,66,12);
+  label('Title',50,67,94,117);
+  value('title',94,67,440,117,15,true,(s.title||'')+(pages>1?`-${page+1}`:''));
+  label('Member etc',441,42,550,66); value('memberEtc',550,42,752,66,11);
+  label('Set etc',441,67,550,92); value('setEtc',550,67,752,92,11);
+  label('Item etc',441,92,550,117); value('itemEtc',550,92,752,117,11);
+  const bpm=parseFloat(s.bpm), bpb=s.beatsPerBar||4;
+  const sec=n=>first && bpm>0 ? (60/bpm*n).toFixed(2) : '';
+  label('BPM',50,118,94,143); value('bpm',94,118,160,143,12);
+  [['1Beat',1],['1Bars',bpb],['8Bars',bpb*8]].forEach(([t,n],i)=>{
+    const x=160+i*93.3; label(t,x,118,x+46,143); box(x+46,118,x+93.3,143);
+    if(sec(n)) drawText(g,sec(n),X(x+69.6),X(130.5),8.5,'#000','center',X(46)-3);
+  });
+  box(441,118,550,143); value('beatsPerBar',550,118,752,143,10,false,bpb!==4?`${bpb}拍子`:'');
+}
+function pdfPages(s){
+  pad(s);
+  const info=derive(s), strokes=inkOf(s.id).strokes, ir=inkRowSet(s);
+  const rows=shownRows(s), ended=rows.some(r=>r.end);
+  let used=0; rows.forEach((r,i)=>{ if(!rowIsBlank(s,r,ir)) used=i+1; });
+  const pages=Math.max(1,Math.ceil(used/PDF_ROWS));
+  const rowIds=new Set(rows.map(r=>r.id));
+  let W=0; rows.forEach(r=>{ W=Math.max(W,LEFT+geom(s,r).width+(r.end?48:4)); });
+  strokes.forEach(t=>{ if(rowIds.has(t.r)) for(let i=0;i<t.p.length;i+=2) W=Math.max(W,t.p[i]+4); });
+  const DPI=200/72, x0=FORM.barX-LEFT*FORM.k, out=[];
+  /* 8小節より長い段があるときは、紙の右端に収まるように縮める */
+  const k=Math.min(FORM.k,(PW-14-x0)/W);
+  for(let p=0;p<pages;p++){
+    const c=document.createElement('canvas'); c.width=Math.round(PW*DPI); c.height=Math.round(PH*DPI);
+    const g=c.getContext('2d');
+    g.setTransform(DPI,0,0,DPI,0,0); g.fillStyle='#fff'; g.fillRect(0,0,PW,PH);
+    drawHeadPdf(g,s,strokes,p,pages);
+    /* END がなければ、用紙と同じように16段ぶんの線を引く */
+    const list=[];
+    for(let i=0;i<PDF_ROWS;i++){ const row=rows[p*PDF_ROWS+i]; if(row) list.push(row); else if(!ended) list.push(newRow()); }
+    const place=i=>g.setTransform(DPI*k,0,0,DPI*k,DPI*x0,DPI*(FORM.line1+i*FORM.pitch-LINE_Y*k));
+    list.forEach((row,i)=>{ place(i); drawRowPdf(g,s,row,p*PDF_ROWS+i,info); });
+    /* 手書きは段の線や丸より上に重ねる（画面と同じ） */
+    list.forEach((row,i)=>{ place(i); strokes.filter(t=>t.r===row.id).forEach(t=>paintStroke(g,{c:t.c,w:t.w*0.75,p:t.p},0)); });
+    const bin=atob(c.toDataURL('image/jpeg',0.92).split(',')[1]);
+    out.push({w:c.width,h:c.height,bytes:Uint8Array.from(bin,ch=>ch.charCodeAt(0))});
+  }
+  return out;
+}
+/* JPEGを1ページに1枚ずつ貼ったPDF */
+function makePdf(imgs){
+  const enc=new TextEncoder(), parts=[], off=[]; let len=0;
+  const push=x=>{ const b=typeof x==='string'?enc.encode(x):x; parts.push(b); len+=b.length; };
+  const obj=(n,dict,stream)=>{ off[n]=len; push(`${n} 0 obj\n${dict}`); if(stream){ push('\nstream\n'); push(stream); push('\nendstream'); } push('\nendobj\n'); };
+  push('%PDF-1.4\n');
+  obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2,`<< /Type /Pages /Count ${imgs.length} /Kids [${imgs.map((_,i)=>`${3+i*3} 0 R`).join(' ')}] >>`);
+  imgs.forEach((im,i)=>{
+    const n=3+i*3, draw='q 595.28 0 0 841.89 0 0 cm /Im Do Q';
+    obj(n,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im ${n+2} 0 R >> >> /Contents ${n+1} 0 R >>`);
+    obj(n+1,`<< /Length ${draw.length} >>`,draw);
+    obj(n+2,`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>`,im.bytes);
+  });
+  const xref=len, total=3+imgs.length*3;
+  push(`xref\n0 ${total}\n0000000000 65535 f \n`);
+  for(let i=1;i<total;i++) push(String(off[i]).padStart(10,'0')+' 00000 n \n');
+  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const all=new Uint8Array(len); let at=0; parts.forEach(b=>{ all.set(b,at); at+=b.length; });
+  return all;
+}
+
+/* ───────── 保存・読込 ───────── */
+const today=()=>{ const d=new Date(); return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`; };
+const cleanName=v=>String(v).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').replace(/\.(pdf|json)$/i,'').trim().slice(0,80);
+const songName=s=>cleanName([s.mNo?'M'+s.mNo:'', s.title||'', today()].filter(Boolean).join('_'));
+/* 'ok'＝保存先に渡した、'cancel'＝やめた、'fail'＝この環境では保存できない */
+async function saveFile(name,data,type){
+  if(window.claude){
+    try{ const dl=await window.claude.use?.('downloads'); if(!dl) return 'fail'; await dl.save({filename:name,data}); return 'ok'; }
+    catch(e){ return e?.code==='declined'?'cancel':'fail'; }
+  }
+  /* Claudeの外（配布版・ファイルを直接開いた場合）：iPadは共有シート、パソコンは普通のダウンロード */
+  try{
+    const file=new File([data],name,{type});
+    if(navigator.maxTouchPoints>1 && navigator.canShare?.({files:[file]})) await navigator.share({files:[file]});
+    else { const a=document.createElement('a'); a.href=URL.createObjectURL(file); a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),10000); }
+    return 'ok';
+  }catch(e){ return e?.name==='AbortError'?'cancel':'fail'; }
+}
+const WHERE=()=>window.claude
+  ? '保存先：Claudeのアプリで開いていると共有画面が出て、Dropboxなどを選べます。Safariでは「ダウンロード」に入ります（iPadの設定→Safari→ダウンロードで場所を変えられます）。'
+  : '保存先：iPadでは共有画面が出るので、「ファイルに保存」からDropboxなどを選べます。';
+function openSave(pdfOnly){
+  const s=song(), first=songName(s);
+  openSheet(`<h3>${pdfOnly?'A4のPDFにする':'SAVE・読込'}</h3>
+    <div class="fld">タイトル（ファイル名）<input type="text" id="bkName" value="${esc(first)}" autocomplete="off"></div>
+    <div class="acts" style="flex-direction:column;align-items:stretch">
+      <button class="btn${pdfOnly?' main':''}" id="bkPdf" style="margin:0">${pdfOnly?'PDFを作って保存':'この曲をA4のPDFで保存'}</button>
+      ${pdfOnly?'':`<button class="btn" id="bkOne">この曲のデータを保存（あとで読み込める）</button>
+      ${showNames().length>1||showOf(s)?`<button class="btn" id="bkShow">「${esc(showLabel(showOf(s)))}」の曲をまとめて保存</button>`:''}
+      <button class="btn" id="bkOut">全曲のデータを保存（バックアップ）</button>
+      ${locked?'':'<button class="btn" id="bkIn">ファイルから読み込む（曲を追加）</button>'}`}
+      <button class="btn" id="bkClose">閉じる</button></div>
+    <p style="margin:10px 0 0;color:#5a6170;font-size:13px">${WHERE()}</p>
+    <div id="bkArea" aria-live="polite"></div>`,
+  el=>{
+    const on=(id,fn)=>{ const b=el.querySelector(id); if(b) b.onclick=fn; };
+    const area=el.querySelector('#bkArea');
+    const name=fallback=>{ const v=cleanName(el.querySelector('#bkName').value); return !v||v===first?fallback:v; };
+    const run=async(file,data,type)=>{
+      const r=await saveFile(file,data,type);
+      if(r==='ok') area.innerHTML=`<p style="color:#0f8a5f">保存しました：${esc(file)}</p>`;
+      else if(r==='cancel') area.innerHTML='<p style="color:#5a6170">保存をやめました。</p>';
+      else if(typeof data==='string'){
+        area.innerHTML='<p style="font-size:13px;color:#5a6170">ファイルとして保存できない環境なので、下の文字をコピーして保存してください。</p><textarea readonly id="bkTxt"></textarea><button class="btn" id="bkCopy">コピー</button>';
+        el.querySelector('#bkTxt').value=data;
+        el.querySelector('#bkCopy').onclick=async()=>{ try{ await navigator.clipboard.writeText(data); el.querySelector('#bkCopy').textContent='コピーしました'; }catch(e){ el.querySelector('#bkTxt').select(); } };
+      }else area.innerHTML='<p style="color:#a1260f">この環境ではPDFを保存できませんでした。</p>';
+    };
+    on('#bkClose',()=>closeSheet(false));
+    on('#bkIn',()=>$('fileIn').click());
+    on('#bkPdf',()=>{
+      let bytes; try{ bytes=makePdf(pdfPages(s)); }catch(e){ area.innerHTML='<p style="color:#a1260f">PDFを作れませんでした。</p>'; return; }
+      run(name(first)+'.pdf',bytes,'application/pdf');
+    });
+    on('#bkOne',()=>run(name(first)+'.json',JSON.stringify({format:'hakofu-ipad',version:1,songs:[s],ink:{[s.id]:inkOf(s.id)}}),'application/json'));
+    on('#bkShow',()=>{ const list=showSongs(showOf(s)); run(name(cleanName(showLabel(showOf(s)))+'_'+today())+'.json',JSON.stringify({format:'hakofu-ipad',version:1,songs:list,ink:Object.fromEntries(list.map(x=>[x.id,inkOf(x.id)]))}),'application/json'); });
+    on('#bkOut',()=>run(name('箱譜_全曲_'+today())+'.json',JSON.stringify({format:'hakofu-ipad',version:1,songs,ink}),'application/json'));
+  });
+}
+$('menuBtn').onclick=()=>openSave(false);
+$('pdfBtn').onclick=()=>openSave(true);
+$('fileIn').addEventListener('change',e=>{
+  const f=e.target.files[0]; e.target.value=''; if(!f) return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    let added=[], addedInk={};
+    try{
+      const d=JSON.parse(rd.result);
+      if(d && d.format==='hakofu-ipad'){ added=d.songs||[]; addedInk=d.ink||{}; }
+      else if(Array.isArray(d)) added=d.map(migrateOld);
+      else if(d && Array.isArray(d.bars)) added=[migrateOld(d)];
+    }catch(err){}
+    if(!added.length){ openSheet('<h3>読み込めませんでした</h3><p>箱譜ツールのバックアップファイルか確認してください。</p><div class="acts"><button class="btn main" id="x">閉じる</button></div>',el=>el.querySelector('#x').onclick=()=>closeSheet(false)); return; }
+    /* 公演の指定がないファイルは、いま開いている公演に入れる */
+    const here=showOf(song()); added.forEach(x=>{ if(x.show===undefined && here) x.show=here; });
+    const onlyBlank = songs.length===1 && !songHasContent(songs[0]);
+    if(onlyBlank){ touch('del',songs[0].id); songs=[]; }
+    added.forEach(s=>{ if(songs.some(x=>x.id===s.id)) s.id=uid(); songs.push(s); if(addedInk[s.id]) ink[s.id]=upInk(addedInk[s.id]); touch('song',s.id); if(ink[s.id]) touch('ink',s.id); });
+    touch('meta','x'); currentId=added[0].id; closeSheet(false); renderAll();
+  };
+  rd.readAsText(f);
+});
+/* 前の箱譜下書きツールのデータ（bars＋rowOrder）を新しい形に直す */
+function migrateOld(o){
+  const s=newSong(); s.rows=[];
+  ['mNo','title','key','memberEtc','setEtc','itemEtc','bpm'].forEach(k=>s[k]=o[k]||'');
+  s.beatsPerBar=o.beatsPerBar||4;
+  const bars=Array.isArray(o.bars)?o.bars:[]; const byRow={}; const order=[];
+  bars.forEach(b=>{ if(!byRow[b.rowId]){ byRow[b.rowId]=[]; order.push(b.rowId); } byRow[b.rowId].push(b); });
+  const ro=(Array.isArray(o.rowOrder)?o.rowOrder:order).filter(id=>byRow[id]);
+  let prev=null;
+  ro.forEach(rid=>{
+    const bs=byRow[rid]; const sec=bs[0].section||'';
+    const row={id:uid(),section:(sec && sec===prev)?'':sec,bars:[],cues:[]}; if(sec) prev=sec;
+    bs.forEach(b=>{
+      const nb={id:uid(),beats:b.beats??null,off:false}; if(b.note) nb.note=b.note; row.bars.push(nb);
+      const beats=b.beats??s.beatsPerBar;
+      (b.cues||[]).forEach(c=>{ const cue={id:uid(),barId:nb.id,beat:Math.min(beats-1,Math.max(0,Math.floor((c.x||0)*beats)))}; if(c.label && !/^\d+$/.test(c.label)) cue.label=c.label; row.cues.push(cue); });
+    });
+    s.rows.push(row);
+  });
+  return s;
+}
+
+/* ───────── 起動 ───────── */
+try{ fingerDraw=localStorage.getItem(FINGER_KEY)==='1'; }catch(e){}
+try{ locked=localStorage.getItem(LOCK_KEY)==='1'; if(locked) mode=prevMode='pen'; }catch(e){}
+loadLocal();
+renderAll();
+window.addEventListener('resize',()=>{ applyZoom(); sizeInk(); drawInk(); drawMemos(); });
+startCloud();
+
+/* ───────── 圏外でも開く（配布版だけ。Claudeの中やファイルを直接開いたときは何もしない） ───────── */
+if(!window.claude && 'serviceWorker' in navigator && /(\.github\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname)){
+  [['manifest','manifest.webmanifest'],['apple-touch-icon','icon-180.png']].forEach(([rel,href])=>{
+    const l=document.createElement('link'); l.rel=rel; l.href=href; document.head.appendChild(l);
+  });
+  navigator.storage?.persist?.().catch(()=>{});
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
+    offlineReady=true; if($('status').textContent==='端末に保存') setStatus('端末に保存');
+  }).catch(()=>{});
+}
+}
+</script>
+</body>
+</html>
