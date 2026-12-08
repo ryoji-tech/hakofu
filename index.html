@@ -50,6 +50,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
   <div class="line">
   <div class="grp" role="group" aria-label="モード">
     <button class="tb" data-mode="q">◯ Qを置く</button>
+    <button class="tb" data-mode="mark">v 印</button>
     <button class="tb" data-mode="pen">✎ ペン</button>
     <button class="tb" data-mode="text">あ TEXT</button>
     <button class="tb" data-mode="erase">消しゴム</button>
@@ -58,6 +59,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
   <span class="status" id="status">端末に保存</span>
   </div>
   <div class="line">
+  <div class="grp" id="markOpts"></div>
   <div class="grp" id="penOpts">
     <button class="sw" data-color="#111111" style="background:#111" aria-label="黒"></button>
     <button class="sw" data-color="#1f4fd8" style="background:#1f4fd8" aria-label="青"></button>
@@ -70,6 +72,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
     <button class="tb" id="undoBtn">↶ 元に戻す</button>
     <button class="tb" id="sortBtn">Q整数ソート</button>
     <button class="tb" id="pdfBtn">PDF</button>
+    <button class="tb" id="maBtn">MA2</button>
     <button class="tb" id="menuBtn">SAVE・読込</button>
   </div>
   </div>
@@ -121,7 +124,6 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 .sec.blank{border-color:#c9cdd4;color:var(--mute)}
 /* 段の小節数のマス。入れた数の小節になる */
 .nbars{position:absolute;left:95px;top:30px;width:34px;height:36px;border:1.5px solid #111;background:#fff;border-radius:3px;padding:0;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;cursor:pointer;color:#111}
-.nbars.blank{border-color:#c9cdd4;color:var(--mute)}
 input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .bars{position:absolute;top:0;left:164px;overflow:visible}
 .cue{position:absolute;top:13px;width:26px;height:26px;margin-left:-13px;border:2px solid var(--blue);border-radius:50%;background:#fff;color:var(--blue);font-size:12px;font-weight:700;padding:0;line-height:22px;text-align:center;cursor:pointer;touch-action:none;z-index:2}
@@ -129,6 +131,12 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .cue.dead{opacity:.35}
 .cue.long{font-size:9.5px}
 .cue.drag{background:var(--hl);z-index:5}
+/* 段の線の下に置く印（v や W）。Qの下から次のQまでの印が、そのQのネームになる */
+.mark{position:absolute;top:50px;transform:translateX(-50%);font-size:15px;font-weight:700;line-height:20px;color:#111;white-space:nowrap;pointer-events:none;z-index:2}
+.score.m-erase .mark{pointer-events:auto}
+.mark.far{color:#a0a6b0}  /* Qから遠く、ネームに入らない印 */
+#markOpts{min-width:0;flex-shrink:1;overflow-x:auto}  /* iPadの縦画面で2段目に収める。入りきらないときは横に動かす */
+#markOpts .tb{padding:0 7px;min-width:34px;flex:0 0 auto}
 .cname{position:absolute;top:18px;font-size:12px;color:#5a6170;white-space:pre;pointer-events:none;max-width:120px;overflow:hidden;text-overflow:ellipsis}
 .plus{position:absolute;top:28px;width:40px;height:40px;border:1px dashed #9aa1ad;border-radius:10px;background:#fff;font-size:20px;color:#555;cursor:pointer}
 .back8{position:absolute;top:28px;width:52px;height:40px;border:1px solid #9aa1ad;border-radius:10px;background:#fff;font-size:15px;color:#333;cursor:pointer}
@@ -183,7 +191,59 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 #notice.remind{background:#ffe9a6;color:#111}
 #notice.remind button{background:#111;color:#fff}
 .btn.warn{background:#fde8e4;color:#a1260f}
+/* MA2用一覧。連続した半角スペースが分かるように等幅で出す */
+.sheet.wide{width:min(820px,100%);max-height:92vh}
+.ma-seq{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;margin:0 0 8px}
+.sheet .ma-seq input[type=text]{width:90px}
+.ma-row{display:grid;grid-template-columns:62px minmax(0,3fr) minmax(0,2fr);gap:6px;align-items:center;padding:5px 0;border-top:1px solid #e3e6ea}
+.ma-row b{font-size:17px}
+.sheet .ma-row input[type=text]{width:100%;min-width:0;min-height:44px;padding:6px 8px;font:16px ui-monospace,Menlo,monospace;white-space:pre}
+.sheet .ma-row input.hand{background:#fff6d6;border-color:#d9a400}
+.ma-note{grid-column:2 / -1;font-size:12px;color:#a1260f;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ma-note:empty{display:none}
+.sheet .ma-row input.sel{outline:3px solid #1f4fd8}
+.ma-pad{position:sticky;bottom:-18px;background:#eef1f6;border:1px solid #c9cdd4;border-radius:12px;padding:10px;margin-top:8px}
+.ma-pad[hidden]{display:none}
+.ma-pad output{display:block;min-height:40px;background:#fff;border-radius:8px;padding:8px 10px;font:20px ui-monospace,Menlo,monospace;white-space:pre-wrap}
+.ma-pad p{margin:6px 0;font-size:13px;color:#5a6170;min-height:1.2em}
+.ma-keys{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.ma-keys button{min-height:46px;border:1px solid #c9cdd4;background:#fff;border-radius:10px;font-size:18px;cursor:pointer}
+.ma-pad .acts{margin-top:8px}
+.ma-note button{min-height:32px;border:1px solid #c9cdd4;background:#fff;color:#111;border-radius:8px;padding:0 10px;font-size:12px;cursor:pointer}
 .sheet textarea{width:100%;height:160px;font:12px/1.4 ui-monospace,monospace;border:1px solid #c9cdd4;border-radius:10px;padding:8px}
+</style>
+<style>
+/* 見た目：ライトブルーで可愛く（2026-12-08。黒と黄色は見づらかったので変更）。
+   色と角の丸みだけを上書きする。大きさや余白は変えない。用紙（段・丸・手書き）は白いまま。 */
+:root{--sky:#bfe4fa;--sky-l:#e8f6ff;--sky-line:#a9d5f0;--navy:#1d3552;--accent:#1f78c8;--accent-d:#155d9e}
+body{background:var(--sky-l)}
+.bar{background:var(--sky);color:var(--navy);box-shadow:0 2px 0 var(--sky-line)}
+.bar .grp{background:#fff;border-radius:999px;box-shadow:0 2px 0 var(--sky-line)}
+.bar .tb{border-radius:999px;color:var(--navy)}
+.bar .tb.on{background:var(--accent);color:#fff}
+.bar #lockBtn.on{background:#ffb347;color:#111}
+.bar .tb:focus-visible{outline:3px solid var(--accent-d)}
+.bar .sw.on{border-color:var(--accent);box-shadow:0 0 0 2px #fff inset}
+.bar .status{color:var(--navy)}
+.tab{background:#fff;color:var(--navy);border-color:var(--sky-line);border-radius:999px}
+.tab.on{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700}
+.tab.add{color:var(--accent-d)}
+.tab.show{background:var(--sky);border-color:var(--sky-line)}
+.head,.score{border-color:var(--sky-line);border-radius:16px}
+.hint{color:#566f8c}
+#zoomReset{background:var(--accent)!important;color:#fff!important;border-radius:999px}
+.veil{background:rgba(29,53,82,.35)}
+.sheet{border-top:6px solid var(--sky);border-radius:24px 24px 0 0}
+.sheet h3{background:var(--sky);color:var(--navy);border-radius:999px;padding:6px 16px}
+.sheet .btn{border-radius:999px;background:var(--sky-l);color:var(--navy)}
+.sheet .btn.main,.showlist .btn.cur{background:var(--accent);color:#fff;font-weight:700}
+.sheet .btn.warn{background:#fde8e4;color:#a1260f}
+.chip{border-radius:999px;background:var(--sky-l);border-color:var(--sky-line)}
+.sheet input[type=text]:focus{outline:3px solid var(--accent)}
+.ma-pad{background:var(--sky-l);border-color:var(--sky-line)}
+.ma-keys button{border-color:var(--sky-line);border-radius:999px;color:var(--navy)}
+.ma-pad .btn:not(.main){background:#fff}
+#notice{border-radius:999px}
 </style>
 <button class="btn" id="zoomReset" style="background:#111;color:#fff"></button>
 <div class="veil" id="veil"></div>
@@ -194,7 +254,7 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 {
 'use strict';
 /* ───────── 定数とユーティリティ ───────── */
-const LEFT = 164, BAR_W = 64, ROW_H = 84, LINE_Y = 52, CUE_Y = 26, MIN_ROWS = 16;
+const LEFT = 164, BAR_W = 64, ROW_H = 84, LINE_Y = 52, CUE_Y = 26, MARK_Y = 60, MIN_ROWS = 16;
 const LS_KEY = 'hakofu-ipad-v1';
 const LOCK_KEY = 'hakofu-lock';
 const SCRATCH_KEY = 'hakofu-scratch';
@@ -206,7 +266,7 @@ const SECTIONS = [
   ['D',"D'","D''",'Theme','UP'],
   ['inter','bridge','break','RAP','EDM','outro','Ending','キメ'],
 ];
-const MARKS = ['v','.','WW'];
+const MARKS = ['v','W','WW','.','o','@--','BRE'];
 const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
@@ -254,7 +314,7 @@ function geom(s,row){
   return {g,width:x};
 }
 function rowIsBlank(s,row,inkRows){
-  return !row.end && !row.section && row.cues.length===0 && !inkRows.has(row.id) && !row.bars.some(b=>b.note)
+  return !row.end && !row.section && row.cues.length===0 && !row.marks?.length && !inkRows.has(row.id) && !row.bars.some(b=>b.note)
     && row.bars.length===8 && row.bars.every(b=>b.beats==null && !b.off && !b.cut?.length);
 }
 function inkRowSet(s){ return new Set(inkOf(s.id).strokes.map(k=>k.r)); }
@@ -273,7 +333,35 @@ const rowChanged=row=>row.bars.length!==8 || row.bars.some(b=>b.beats!=null || b
 function resetBars(row){
   const keep=row.bars.filter(b=>b.beats==null).slice(0,8); keep.forEach(b=>{ b.off=false; delete b.cut; });
   while(keep.length<8) keep.push(...newBars(1));
-  const ids=new Set(keep.map(b=>b.id)); row.bars=keep; row.cues=row.cues.filter(c=>ids.has(c.barId));
+  const ids=new Set(keep.map(b=>b.id)); row.bars=keep; keepOnBars(row,ids);
+}
+/* 小節がなくなったら、その上のQと印も消す。marks は任意の項目 [{id,barId,beat,t}] */
+function keepOnBars(row,ids){
+  row.cues=row.cues.filter(c=>ids.has(c.barId));
+  if(row.marks) row.marks=row.marks.filter(k=>ids.has(k.barId));
+}
+/* 印を並べてネームにする。同じ印は半角スペース1つ、違う印は2つで区切る */
+const joinMarks=list=>list.reduce((v,t,i)=>v+(i?(list[i-1]===t?' ':'  '):'')+t,'');
+/* 印は、直前（同じ拍を含む）のQのもの。段はまたぐが、Qから MARK_BARS 小節より先の印は使わない。
+   戻り値は by＝QのidごとのTEXTの並び、used＝ネームに使った印のid */
+const MARK_BARS=2;
+function marksByCue(s){
+  const by={}, used=new Set(), reach=MARK_BARS*(+s.beatsPerBar||4);
+  let cur=null, from=0, start=0;
+  shownRows(s).forEach(row=>{
+    const pos={}; let len=0;  /* 小節ごとの、段の頭からの拍の位置（消した拍は数えない） */
+    row.bars.forEach(b=>{ const left=leftBeats(s,b); pos[b.id]={at:len,left}; len+=left.length; });
+    [...row.cues.map(c=>({c,x:c,kind:0})), ...(row.marks||[]).map(k=>({k,x:k,kind:1}))]
+      .filter(e=>pos[e.x.barId]?.left.includes(e.x.beat))
+      .map(e=>({...e, at:start+pos[e.x.barId].at+pos[e.x.barId].left.indexOf(e.x.beat)}))
+      .sort((a,b)=>(a.at-b.at)||(a.kind-b.kind))
+      .forEach(e=>{
+        if(e.c){ cur=e.c.id; from=e.at; }
+        else if(cur && e.at-from<reach){ (by[cur] ||= []).push(e.k.t); used.add(e.k.id); }
+      });
+    start+=len;
+  });
+  return {by,used};
 }
 /* セクション名の枠（段の左上からの位置）と、そこに手書きがあるか */
 const SEC={x1:38,x2:92,y1:30,y2:66};
@@ -292,6 +380,7 @@ function derive(s){
   s.rows.forEach((r,i)=>{ if(!rowIsBlank(s,r,ir)) last=i; });
   if(s.rows.some(r=>r.end)) last=shownRows(s).length-1;
   const rowInfo={}, cueInfo={}; let sec='', firstPending=false, n=0;
+  const {by:marked,used:usedMarks}=marksByCue(s);
   s.rows.forEach((row,ri)=>{
     if(row.section){ sec=row.section; firstPending=true; }
     rowInfo[row.id]={sec, cont:!row.section && !!sec && ri<=last, idle:ri>last};
@@ -303,12 +392,13 @@ function derive(s){
       let no;
       if(c.label){ no=c.label; if(/^\d+$/.test(c.label)) n=parseInt(c.label,10); }
       else no=String(++n);
-      const def = firstPending ? sec : '';
+      const marks=joinMarks(marked[c.id]||[]);
+      const def = [firstPending ? sec : '', marks].filter(Boolean).join('  ');
       firstPending=false;
-      cueInfo[c.id]={no, def, name: c.name!=null ? c.name : def, sec, auto:String(n)};
+      cueInfo[c.id]={no, def, marks, name: c.name!=null ? c.name : def, sec, auto:String(n)};
     });
   });
-  return {rowInfo,cueInfo};
+  return {rowInfo,cueInfo,usedMarks};
 }
 
 /* ───────── 描画 ───────── */
@@ -341,7 +431,7 @@ function barsSvg(s,row){
 }
 function renderRows(){
   const s=song(); pad(s);
-  const {rowInfo,cueInfo}=derive(s); let maxW=0;
+  const {rowInfo,cueInfo,usedMarks}=derive(s); let maxW=0;
   const html=shownRows(s).map((row,ri)=>{
     const info=rowInfo[row.id]; const {g,width}=geom(s,row); maxW=Math.max(maxW,width);
     const secTxt=row.section?esc(row.section):(info.cont && !inkInSec(row.id)?'↓':'');
@@ -351,8 +441,8 @@ function renderRows(){
     h+=mode==='text'
       ? `<input class="sec${row.section?'':' blank'}" data-sec aria-label="セクション名" autocomplete="off" value="${esc(row.section)}" placeholder="${secTxt==='↓'?'↓':''}">`
       : `<button class="sec${row.section?'':' blank'}" data-act="sec" aria-label="セクション名">${secTxt}</button>`;
-    const nb=rowChanged(row)?barsLabel(s,row):'';
-    h+=`<button class="nbars${rowChanged(row)?'':' blank'}" data-act="nbars" aria-label="小節数"${nb.length>3?' style="font-size:11px"':''}>${esc(nb)}</button>`;
+    const nb=barsLabel(s,row);  /* 8小節のままでも「8」を出す */
+    h+=`<button class="nbars" data-act="nbars" aria-label="小節数"${nb.length>3?' style="font-size:11px"':''}>${esc(nb)}</button>`;
     h+=barsSvg(s,row);
     const byId={}; g.forEach(it=>byId[it.b.id]=it);
     row.cues.forEach(c=>{
@@ -360,6 +450,10 @@ function renderRows(){
       const x=cueX(it,c.beat);
       h+=`<button class="cue${ci.dead?' dead':''}${String(ci.no).length>3?' long':''}" data-cue="${c.id}" style="left:${x}px">${esc(ci.no)}</button>`;
       if(c.name) h+=`<span class="cname" style="left:${x+16}px">${esc(c.name)}</span>`;
+    });
+    (row.marks||[]).forEach(k=>{
+      const it=byId[k.barId]; if(!it || !it.vis.includes(k.beat)) return;
+      h+=`<span class="mark${usedMarks.has(k.id)?'':' far'}" data-cue="${k.id}" style="left:${cueX(it,k.beat)}px">${esc(k.t)}</span>`;
     });
     row.bars.forEach(b=>{ if(b.note && !byId[b.id].hide){ const it=byId[b.id]; h+=`<span class="note" style="left:${LEFT+it.x+2}px">${esc(b.note)}</span>`; } });
     h+=`<button class="plus" data-act="plus" style="left:${LEFT+width+(row.end?58:14)}px" aria-label="小節を足す">＋</button>`;
@@ -372,11 +466,13 @@ function renderRows(){
 }
 function applyZoom(){
   const page=$('page'), box=$('zoomBox'), wrap=$('wrap');
-  if(zoom===1){ page.style.transform=''; page.style.width=''; box.style.width=box.style.height=box.style.overflow=''; }
+  if(zoom===1){ page.style.transform=''; page.style.width=''; box.style.width=box.style.height=box.style.overflow=box.style.margin=''; }
   else{
     const cs=getComputedStyle(wrap), base=wrap.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
-    page.style.width=base+'px'; page.style.transform=`scale(${zoom})`;
-    box.style.width=Math.max(base,$('score').offsetWidth)*zoom+'px'; box.style.height=page.offsetHeight*zoom+'px'; box.style.overflow='hidden';
+    const wide=Math.max(base,$('score').offsetWidth);
+    page.style.width=(zoom<1?wide:base)+'px'; page.style.transform=`scale(${zoom})`;
+    box.style.width=wide*zoom+'px'; box.style.height=page.offsetHeight*zoom+'px'; box.style.overflow='hidden';
+    box.style.margin=wide*zoom<base?'0 auto':'';  /* 画面より小さいときは中央に */
   }
   const b=$('zoomReset'); b.style.display=zoom===1?'none':'block'; b.textContent=Math.round(zoom*100)+'% → 100%に戻す';
 }
@@ -401,11 +497,41 @@ function renderTimes(){
   $('times').textContent = bpm>0 ? `1Beat ${(60/bpm).toFixed(2)}s ／ 1Bar ${(60/bpm*bpb).toFixed(2)}s ／ 8Bars ${(60/bpm*bpb*8).toFixed(2)}s` : 'BPMを入れると1拍・1小節・8小節の秒数が出ます';
 }
 const HINTS={
+  mark:'上で印を選んで、拍の位置をタップすると、段の線の下に置けます。同じ印をもう一度タップすると消えます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（MA2の一覧に出ます）。薄い色の印は、Qから遠いのでネームに入りません。',
   q:'拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
   text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
   pen:'箱譜と上の欄に、手書きのまま書けます。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
   erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
 };
+let markSel='v', markOwn='';  /* 今置く印と、自分で入力した印 */
+function renderMarkOpts(){
+  const list=markOwn && !MARKS.includes(markOwn) ? [...MARKS,markOwn] : MARKS;
+  $('markOpts').innerHTML=list.map(t=>`<button class="tb${t===markSel?' on':''}" data-mk="${esc(t)}">${esc(t)}</button>`).join('')+'<button class="tb" data-mk-own>他…</button>';
+}
+$('markOpts').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  if(b.dataset.mk!==undefined){ markSel=b.dataset.mk; renderMarkOpts(); return; }
+  openSheet(`<h3>印を入力</h3><div class="fld">8文字まで<input type="text" id="mkIn" value="${esc(markOwn)}" maxlength="8" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
+    <div class="acts"><button class="btn" id="mkNo">やめる</button><button class="btn main" id="mkOk">決定</button></div>`,
+  el=>{
+    const inp=el.querySelector('#mkIn');
+    const ok=()=>{ const v=inp.value.replace(/["\s]+/g,' ').trim(); if(v){ markOwn=v; markSel=v; } closeSheet(false); renderMarkOpts(); };
+    el.querySelector('#mkNo').onclick=()=>closeSheet(false);
+    el.querySelector('#mkOk').onclick=ok;
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter') ok(); });
+  });
+});
+/* タップした拍に印を置く。同じ印があれば消し、違う印なら置き換える */
+function putMark(rowEl,x){
+  if(locked) return;
+  const row=rowOf(rowEl), t=snapQ(row,x); if(!t) return;
+  const same=(row.marks||[]).find(k=>k.barId===t.bar.id && k.beat===t.beat);
+  pushUndo();
+  if(!same) (row.marks ||= []).push({id:uid(),barId:t.bar.id,beat:t.beat,t:markSel});
+  else if(same.t===markSel) row.marks=row.marks.filter(k=>k!==same);
+  else same.t=markSel;
+  pad(song()); saveSong(); renderRows();
+}
 function renderMode(){
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
   const sc=$('score'); sc.className='score m-'+mode+(fingerDraw?' finger':'');
@@ -414,6 +540,8 @@ function renderMode(){
   $('fingerBtn').classList.toggle('on',fingerDraw);
   $('scratchBtn').classList.toggle('on',scratchErase);
   $('hint').textContent=HINTS[mode];
+  $('markOpts').style.display=mode==='mark'?'flex':'none';
+  if(mode==='mark') renderMarkOpts();
   const drawing=mode==='pen'||mode==='erase';
   const a=document.activeElement; if(drawing && a && a.closest?.('#head')) a.blur();
   if(drawing) window.getSelection()?.removeAllRanges();
@@ -424,7 +552,8 @@ function renderMode(){
   $('wrap').classList.toggle('locked',locked); $('tabs').classList.toggle('locked',locked);
   document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked && b.dataset.mode!=='pen' && b.dataset.mode!=='erase');
   const lb=$('lockBtn'); lb.classList.toggle('on',locked); lb.textContent=locked?'🔒 ロック中':'🔓 ロック'; lb.setAttribute('aria-pressed',locked);
-  $('sortBtn').style.display=(locked||drawing)?'none':'';  /* 手書き中は、2段目に収まるように隠す */
+  $('sortBtn').style.display=(locked||drawing||mode==='mark')?'none':'';  /* 手書き中は、2段目に収まるように隠す */
+  ['lockBtn','pdfBtn','maBtn','menuBtn'].forEach(id=>$(id).style.display=mode==='mark'?'none':'');  /* 印のときは、印のボタンを全部出す */
   $('scratchGrp').style.display=(mode==='pen'||(mode==='q' && !locked))?'flex':'none';
   if(locked) $('hint').textContent='ロック中です。手書きを書く・消すことだけできます。小節・Q・セクション名・上の欄の文字・曲は変わりません。もう一度「ロック中」を押すと解除します。';
   $('wrap').classList.toggle('texting',mode==='text');
@@ -767,7 +896,7 @@ async function startCloud(){
     },err=>{ clearTimeout(giveUp); cloud.col=null; setStatus('端末に保存（クラウド接続が切れました）'); });
   }catch(e){ clearTimeout(giveUp); setStatus('端末に保存'); }
 }
-function songHasContent(s){ return s.show||s.title||s.mNo||ink[s.id]?.strokes.length||s.rows.some(r=>r.section||r.cues.length); }
+function songHasContent(s){ return s.show||s.title||s.mNo||ink[s.id]?.strokes.length||s.rows.some(r=>r.section||r.cues.length||r.marks?.length); }
 
 /* ───────── 元に戻す ───────── */
 function pushUndo(){
@@ -832,6 +961,7 @@ sc.addEventListener('pointerdown',e=>{
   }
   if(e.target.closest('button')) return;
   const rowEl=e.target.closest('.row'); if(!rowEl) return;
+  if(mode==='mark') gesture={type:'tapm',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false};
   if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
 });
 sc.addEventListener('pointermove',e=>{
@@ -854,7 +984,7 @@ sc.addEventListener('pointermove',e=>{
     /* ぐるぐるし始めたら（往復しているので）丸は動かさない */
     if(G.moved && canScratch(G) && scratchShape(G.path,0,1)){ G.el.style.left=G.home; G.el.classList.remove('drag'); }
     else if(G.moved){ const t=snapQ(rowOf(G.rowEl),pt(e).x); if(t){ G.to=t; G.el.style.left=t.px+'px'; } }
-  }else if(G.type==='tapq'){ if(Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>10) G.dead=true; }
+  }else if(G.type==='tapq'||G.type==='tapm'){ if(Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>10) G.dead=true; }
 
 });
 function endGesture(e,cancel){
@@ -887,6 +1017,7 @@ function endGesture(e,cancel){
       renderRows();
     }else openCue(G.cueId);
   }else if(G.type==='tapq'){ if(!cancel && !G.dead) addCue(G.rowEl,G.x); }
+  else if(G.type==='tapm'){ if(!cancel && !G.dead) putMark(G.rowEl,G.x); }
 
   if(deferred){ deferred=false; renderAll(); }
 }
@@ -991,8 +1122,9 @@ function scratchShape(p,top,u){
 /* ぐるぐるがQの丸の上を通ったか：丸の真ん中を通る横か縦の線を、3回以上横切る */
 function scratchedCues({me,x1,x2,y1,y2}){
   const cues=new Set(); if(locked) return cues;
-  document.querySelectorAll('.cue').forEach(el=>{
-    const cx=parseFloat(el.style.left), cy=el.closest('.row').offsetTop+CUE_Y, R=15;
+  document.querySelectorAll('.cue,.mark').forEach(el=>{
+    const mark=el.classList.contains('mark');
+    const cx=parseFloat(el.style.left), cy=el.closest('.row').offsetTop+(mark?MARK_Y:CUE_Y), R=mark?10:15;
     if(cx<x1 || cx>x2 || cy<y1-6 || cy>y2+6) return;
     const count=(ax,ay,bx,by)=>{ let n=0;
       for(let j=1;j<me.length;j++){ const a=me[j-1], b=me[j];
@@ -1116,31 +1248,47 @@ let two=null, hold=false, penAt=0;
 },true));
 /* 書いている途中や直後に手のひらが2点触れても、画面は動かさない */
 const penBusy=()=>(mode==='pen'||mode==='erase') && (Date.now()-penAt<600 || !!(gesture?.t && Date.now()-gesture.t>300));
+/* 縮小の下限：上の欄から16段目まで（紙1枚）が、道具バーの下に全部入る倍率。もう入っていれば1 */
+function fitZoom(){
+  const wrap=$('wrap'), page=$('page'), cs=getComputedStyle(wrap), rows=$('rows').children;
+  const base=wrap.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
+  const last=rows[Math.min(rows.length,PDF_ROWS)-1];
+  const paper=last ? (last.getBoundingClientRect().bottom-page.getBoundingClientRect().top)/zoom+8 : page.offsetHeight;
+  const tall=document.documentElement.clientHeight-$('toolbar').offsetHeight-8;
+  return Math.max(0.3,Math.min(1, base/Math.max(base,$('score').offsetWidth), tall/paper));
+}
 function startPinch(p){
-  const page=$('page'), wrap=$('wrap'), r=page.getBoundingClientRect(), o=$('zoomBox').getBoundingClientRect(), cs=getComputedStyle(wrap);
+  const page=$('page'), wrap=$('wrap'), box=$('zoomBox'), r=page.getBoundingClientRect(), cs=getComputedStyle(wrap), min=fitZoom();
+  const cx=(p.x-r.left)/zoom, cy=(p.y-r.top)/zoom;
+  box.style.margin='';  /* 中央寄せは外して左端を測り、寄せる分は place で足す */
+  const o=box.getBoundingClientRect();
   const padX=parseFloat(cs.paddingLeft)+parseFloat(cs.paddingRight);
-  pinch={d:p.d||1, z0:zoom, z:zoom, cx:(p.x-r.left)/zoom, cy:(p.y-r.top)/zoom, mx:p.x, my:p.y, req:0,
+  pinch={d:p.d||1, z0:zoom, z:zoom, min, cx, cy, mx:p.x, my:p.y, req:0,
     left0:o.left+wrap.scrollLeft, top0:o.top+window.scrollY, padX, padB:parseFloat(cs.paddingBottom),
     w:Math.max(wrap.clientWidth-padX,$('score').offsetWidth), h:page.offsetHeight, viewW:wrap.clientWidth, viewH:document.documentElement.clientHeight};
-  page.style.willChange='transform'; $('zoomBox').style.overflow='';
+  page.style.willChange='transform'; box.style.overflow='';
 }
+/* 画面より小さく縮めたときに中央へ寄せる分 */
+const centerX=(P,z)=>z<1 ? Math.max(0,(P.viewW-P.padX-P.w*z)/2) : 0;
 /* 拡大率zのとき、2本指の下の場所を保てるスクロール位置（端を超える分は切り詰める） */
 function place(P,z){
   const lim=(v,max)=>Math.max(0,Math.min(Math.max(0,max),v));
-  return { sx:lim(P.left0+P.cx*z-P.mx, P.padX+P.w*z-P.viewW), sy:lim(P.top0+P.cy*z-P.my, P.top0+P.h*z+P.padB-P.viewH) };
+  return { sx:lim(P.left0+centerX(P,z)+P.cx*z-P.mx, P.padX+P.w*z-P.viewW), sy:lim(P.top0+P.cy*z-P.my, P.top0+P.h*z+P.padB-P.viewH) };
 }
 function pinchFrame(){
   const P=pinch; if(!P) return; P.req=0;
   const o=$('zoomBox').getBoundingClientRect(), q=place(P,P.z);
-  $('page').style.transform=`translate(${P.left0-q.sx-o.left}px,${P.top0-q.sy-o.top}px) scale(${P.z})`;
+  $('page').style.transform=`translate(${P.left0+centerX(P,P.z)-q.sx-o.left}px,${P.top0-q.sy-o.top}px) scale(${P.z})`;
 }
 function endPinch(){
   const P=pinch; if(!P) return; pinch=null; cancelAnimationFrame(P.req);
   $('page').style.willChange='';
-  zoom=P.z<1.05?1:P.z;
+  const fit=P.min<1 && P.z<P.min*1.1;  /* 下限の近くで離したら、紙1枚の大きさに合わせる */
+  zoom=fit ? P.min : Math.abs(P.z-1)<0.05 ? 1 : P.z;
   const q=place(P,zoom);
   applyZoom();
-  $('wrap').scrollLeft=q.sx; window.scrollTo(window.scrollX,q.sy);
+  $('wrap').scrollLeft=q.sx;
+  window.scrollTo(window.scrollX, fit ? Math.max(0,$('zoomBox').getBoundingClientRect().top+window.scrollY-$('toolbar').offsetHeight-4) : q.sy);
   sizeInk(); drawInk(); drawMemos();
 }
 $('wrap').addEventListener('touchstart',e=>{
@@ -1159,7 +1307,7 @@ $('wrap').addEventListener('touchmove',e=>{
     if(Math.hypot(p.x-two.x,p.y-two.y)<14 && Math.abs(p.d-two.d)<14) return; // 少し触れただけでは動かさない
     startPinch(p);
   }
-  pinch.z=Math.max(1,Math.min(3,pinch.z0*p.d/pinch.d)); pinch.mx=p.x; pinch.my=p.y;
+  pinch.z=Math.max(pinch.min,Math.min(3,pinch.z0*p.d/pinch.d)); pinch.mx=p.x; pinch.my=p.y;
   if(!pinch.req) pinch.req=requestAnimationFrame(pinchFrame);
 },{passive:false});
 ['touchend','touchcancel'].forEach(type=>$('wrap').addEventListener(type,e=>{
@@ -1207,15 +1355,16 @@ $('zoomReset').onclick=()=>{ zoom=1; applyZoom(); sizeInk(); drawInk(); drawMemo
 function eraseCues(a,b){
   if(locked) return;
   const G=gesture; const hit=new Set();
-  document.querySelectorAll('.cue').forEach(el=>{
-    const top=el.closest('.row').offsetTop+CUE_Y;
+  document.querySelectorAll('.cue,.mark').forEach(el=>{
+    const top=el.closest('.row').offsetTop+(el.classList.contains('mark')?MARK_Y:CUE_Y);
     if(distPS(parseFloat(el.style.left),top,a.x,a.y,b.x,b.y)<15) hit.add(el.dataset.cue);
   });
   if(!hit.size) return;
   if(!G.did){ pushUndo(); G.did=true; }
   G.cued=true; removeCues(hit);
 }
-function removeCues(ids){ song().rows.forEach(r=>{ r.cues=r.cues.filter(c=>!ids.has(c.id)); }); renderRows(); }
+/* ids はQと印の両方 */
+function removeCues(ids){ song().rows.forEach(r=>{ r.cues=r.cues.filter(c=>!ids.has(c.id)); if(r.marks) r.marks=r.marks.filter(k=>!ids.has(k.id)); }); renderRows(); }
 /* 消しゴムが通った段のセクション名を消す */
 function eraseSections(a,b){
   if(locked) return;
@@ -1230,7 +1379,7 @@ function eraseSections(a,b){
 }
 /* 指のタップ（「指でも書く」がオフのとき） */
 sc.addEventListener('click',e=>{
-  const el=e.target.closest('.cue'); if(locked || mode!=='erase' || lastPT!=='touch' || !el || fingerDraw) return;
+  const el=e.target.closest('.cue,.mark'); if(locked || mode!=='erase' || lastPT!=='touch' || !el || fingerDraw) return;
   pushUndo(); removeCues(new Set([el.dataset.cue])); saveSong(); backFromErase();
 });
 
@@ -1250,7 +1399,7 @@ sc.addEventListener('click',e=>{
 /* ───────── シート（入力パネル） ───────── */
 let sheetOpen=false, onClose=null, openedAt=0;
 function openSheet(html,bind,close){
-  $('sheet').innerHTML=html; $('sheet').classList.add('on'); $('veil').classList.add('on'); sheetOpen=true; onClose=close||null; openedAt=performance.now();
+  $('sheet').innerHTML=html; $('sheet').classList.remove('wide'); $('sheet').classList.add('on'); $('veil').classList.add('on'); sheetOpen=true; onClose=close||null; openedAt=performance.now();
   const sh=$('sheet'); sh.style.pointerEvents='none'; setTimeout(()=>{ sh.style.pointerEvents=''; },420);
   bind && bind($('sheet'));
 }
@@ -1336,7 +1485,7 @@ function setBars(row,full,beats){
   if(keep.length<full) keep.push(...newBars(full-keep.length));
   const old=row.bars.filter(b=>b.beats!=null);
   beats.forEach((n,i)=>keep.push(old[i]?.beats===n ? old[i] : {id:uid(),beats:n,off:false}));
-  const ids=new Set(keep.map(b=>b.id)); row.bars=keep; row.cues=row.cues.filter(c=>ids.has(c.barId));
+  const ids=new Set(keep.map(b=>b.id)); row.bars=keep; keepOnBars(row,ids);
 }
 function openBars(row){
   const s=song(), now=rowChanged(row)?barsLabel(s,row):'';
@@ -1356,7 +1505,7 @@ function openBars(row){
       closeSheet(false);
       const next=JSON.parse(JSON.stringify(row)); setBars(next,r.full,r.beats);
       if(barsShape(next)===barsShape(row)) return;
-      pushUndo(); row.bars=next.bars; row.cues=next.cues; saveSong(); renderRows();
+      pushUndo(); row.bars=next.bars; row.cues=next.cues; if(next.marks) row.marks=next.marks; saveSong(); renderRows();
     };
     el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>apply(b.dataset.n));
     el.querySelector('[data-beat]').onclick=()=>{ inp.value+='/'; };
@@ -1403,7 +1552,7 @@ function openRowMenu(row){
   el=>{
     el.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{
       const a=b.dataset.a; if(a==='close'){ closeSheet(false); return; }
-      if(a==='del'){ confirmSheet('この段を消します。Qとペンの書き込みも消えます。','消す',()=>{ pushUndo(); s.rows.splice(s.rows.indexOf(row),1); inkOf(s.id).strokes=inkOf(s.id).strokes.filter(k=>k.r!==row.id); saveSong(); saveInk(); renderRows(); }); return; }
+      if(a==='del'){ confirmSheet('この段を消します。Q・印・ペンの書き込みも消えます。','消す',()=>{ pushUndo(); s.rows.splice(s.rows.indexOf(row),1); inkOf(s.id).strokes=inkOf(s.id).strokes.filter(k=>k.r!==row.id); saveSong(); saveInk(); renderRows(); }); return; }
       pushUndo();
       if(a==='above') s.rows.splice(s.rows.indexOf(row),0,newRow());
       if(a==='below'){ const n=newRow(); if(row.end){ delete row.end; n.end=true; } s.rows.splice(s.rows.indexOf(row)+1,0,n); }
@@ -1558,6 +1707,256 @@ $('lockBtn').onclick=()=>{
   renderMode(); renderRows();
 };
 
+/* ───────── MA2用一覧 ─────────
+   Info は「次の整数Qまでの小節数」を段の境目で区切り、半角スペース2つでつなぐ。半端な拍は最後に「/」1本＝1拍。
+   手で直した値は c.ma={name?,info?,infoAuto?}（任意の項目なので移行はいらない）。送り先は s.maSeq。 */
+function maParseNo(s){
+  const m=String(s.mNo||'').normalize('NFKC').match(/^\s*[mM]?\s*(\d+)\s*([a-zA-Z](?![a-zA-Z]))?/);
+  return {seq:m?String(+m[1]):'', offset:m&&m[2]?(m[2].toLowerCase().charCodeAt(0)-97)*100:0};
+}
+const maSeqOf=s=>s.maSeq ?? maParseNo(s).seq;
+/* 曲の頭からの拍の位置。消した拍は数えない */
+function maLayout(s){
+  const {cueInfo}=derive(s);
+  const shown=shownRows(s), ir=inkRowSet(s);
+  let last=-1; shown.forEach((r,i)=>{ if(r.end || !rowIsBlank(s,r,ir)) last=i; });
+  const rows=[], cues=[]; let at=0;
+  shown.slice(0,last+1).forEach((row,ri)=>{
+    const start=at, bars=[];
+    row.bars.forEach(b=>{
+      const left=leftBeats(s,b), full=b.beats==null && left.length===barBeats(s,b);
+      row.cues.filter(c=>c.barId===b.id && left.includes(c.beat))
+        .sort((x,y)=>x.beat-y.beat)
+        .forEach(c=>cues.push({c, row:ri, at:at+left.indexOf(c.beat), mid:left.indexOf(c.beat)>0, no:cueInfo[c.id].no, info:cueInfo[c.id]}));
+      bars.push({from:at, to:at+left.length, full}); at+=left.length;
+    });
+    rows.push({from:start, to:at, bars});
+  });
+  return {rows, cues};
+}
+function maSpan(s,layout,from,to){
+  const bpb=+s.beatsPerBar||4, parts=[]; let rest=0;
+  layout.rows.forEach(r=>{
+    let whole=0, odd=0;  /* whole＝ふつうの小節の中の拍、odd＝端数の小節の拍 */
+    r.bars.forEach(b=>{ const n=Math.max(0,Math.min(to,b.to)-Math.max(from,b.from)); if(b.full) whole+=n; else odd+=n; });
+    const n=Math.floor(whole/bpb); if(n) parts.push(String(n));
+    rest+=whole%bpb+odd;
+  });
+  if(rest) parts.push('/'.repeat(rest));
+  return parts.join('  ');
+}
+function maList(s){
+  const L=maLayout(s), {offset}=maParseNo(s), seen={};
+  const isInt=v=>/^\d+$/.test(v);
+  let prev=-Infinity;
+  const list=L.cues.map((x,i)=>{
+    const m=String(x.no).trim().match(/^(\d+)(\.\d{1,3})?$/), warn=[];
+    const decimal=!!m?.[2];
+    const q=m?String(+m[1]+offset)+(m[2]||''):String(x.no);
+    if(!m) warn.push('番号が数字ではないので送りません');
+    else{
+      const v=Number(q);
+      if(seen[v]) warn.push('同じ番号があります'); else if(v<prev) warn.push('番号の順番が前後しています');
+      seen[v]=true; prev=v;
+    }
+    /* Info は次の整数Qがあるときだけ。一番最後のQと小数点のQには書かない */
+    let autoInfo='';
+    const next=m && isInt(x.no.trim()) ? L.cues.slice(i+1).find(y=>isInt(String(y.no).trim())) : null;
+    if(next){
+      autoInfo=maSpan(s,L,x.at,next.at);
+      if(x.mid || next.mid) warn.push('小節の途中のQがあります。拍を確認');
+    }
+    const noInfo=!next;
+    const typed=x.c.name!=null;
+    const base=decimal?(typed?x.c.name:x.info.marks):x.info.name;
+    if(typed && x.info.marks && !String(x.c.name).includes(x.info.marks)) warn.push(`手で入れたネームを使うので、印（${x.info.marks}）は入りません`);
+    const autoName=base||'.';  /* 何も入っていないネームは「.」 */
+    const over=x.c.ma||{};
+    const name=over.name ?? autoName, info=noInfo?'':over.info ?? autoInfo;
+    if(!noInfo && over.info!==undefined && over.infoAuto!==autoInfo) warn.push(`自動の値が変わりました（今の自動：${autoInfo||'なし'}）`);
+    if(/["\r\n]/.test(name+info)) warn.push('" は卓に送れません');
+    return {id:x.c.id, q, ok:!!m, decimal, name, info, autoName, autoInfo, warn,
+      noInfo, handName:over.name!==undefined, handInfo:!noInfo && over.info!==undefined,
+      onlyIfEmpty:!base && over.name===undefined};  /* 自動の「.」は卓の名前が空のときだけ */
+  });
+  return list;
+}
+/* changes は {name?, info?}。null なら自動に戻す。まとめて「元に戻す」1回分にする */
+function maSetValue(cueId,changes){
+  if(locked) return;
+  const s=song(), c=s.rows.flatMap(r=>r.cues).find(x=>x.id===cueId); if(!c) return;
+  const item=maList(s).find(x=>x.id===cueId); if(!item) return;
+  const next={...(c.ma||{})};
+  Object.entries(changes).forEach(([key,value])=>{
+    if(key==='name' && value==='') value=null;  /* 消したら自動（「.」など）に戻る */
+    const auto=key==='name'?item.autoName:item.autoInfo;
+    if(value===null || value===auto){ delete next[key]; if(key==='info') delete next.infoAuto; }
+    else { next[key]=value; if(key==='info') next.infoAuto=auto; }
+  });
+  if(JSON.stringify(next)===JSON.stringify(c.ma||{})) return;
+  pushUndo();
+  if(Object.keys(next).length) c.ma=next; else delete c.ma;
+  saveSong();
+}
+/* "2  4  //" のような書き方を拍の数にする。読めなければ null */
+function maLength(text,bpb){
+  let n=0;
+  for(const t of String(text).trim().split(/\s+/).filter(Boolean)){
+    const m=t.match(/^(\d*)(\/*)$/); if(!m) return null;
+    n+=(+m[1]||0)*bpb+m[2].length;
+  }
+  return n;
+}
+/* Info の長さに合わせて、次の整数Qだけを動かす。ほかのQは動かさない */
+function maMove(cueId,text){
+  if(locked) return {error:'ロック中は変えられません'};
+  const s=song(), L=maLayout(s), shown=maList(s);
+  const qOf=x=>shown.find(y=>y.id===x.c.id)?.q ?? x.no;
+  const i=L.cues.findIndex(x=>x.c.id===cueId); if(i<0) return {error:'このQが見つかりません'};
+  const from=L.cues[i], j=L.cues.findIndex((x,k)=>k>i && /^\d+$/.test(String(x.no).trim()));
+  if(j<0) return {error:'一番最後のQは Info を書きません'};
+  const next=L.cues[j], before=L.cues[j-1], after=L.cues[j+1];
+  const n=maLength(text,+s.beatsPerBar||4);
+  if(!n) return {error:'長さを数字か「/」で入れてください'};
+  const target=from.at+n;
+  if(target===next.at) return {same:true, q:qOf(next)};
+  if(target<=before.at) return {error:`Q ${qOf(before)} より前には動かせません`};
+  if(after && target>=after.at) return {error:`Q ${qOf(after)} を追い越すので動かせません`};
+  let at=0, slot=null;
+  for(const row of shownRows(s)){
+    for(const b of row.bars){
+      const left=leftBeats(s,b);
+      if(!slot && target<at+left.length) slot={row, b, beat:left[target-at]};
+      at+=left.length;
+    }
+  }
+  if(!slot) return {error:'曲の終わりを越えます'};
+  pushUndo();
+  const old=s.rows.find(r=>r.cues.includes(next.c));
+  old.cues=old.cues.filter(c=>c!==next.c);
+  next.c.barId=slot.b.id; next.c.beat=slot.beat; slot.row.cues.push(next.c);
+  if(from.c.ma){ delete from.c.ma.info; delete from.c.ma.infoAuto; if(!Object.keys(from.c.ma).length) delete from.c.ma; }
+  saveSong(); renderRows();
+  return {moved:true, q:qOf(next)};
+}
+const MA_KEYS=['1','2','3','4','5','6','7','8','9','0','/','区切り','⌫','全消し'];
+function maFileData(list){
+  return JSON.stringify({format:'hakofu-ma', version:1, songs:list.map(s=>({
+    mNo:s.mNo||'', title:s.title||'', seq:maSeqOf(s),
+    cues:maList(s).filter(x=>x.ok).map(x=>({q:x.q, name:x.name, info:x.info, onlyIfEmpty:x.onlyIfEmpty}))
+  }))},null,1);
+}
+const maSeqOk=v=>/^[1-9]\d{0,4}$/.test(v);
+function openMa(){
+  const s=song(), {offset}=maParseNo(s), dis=locked?'disabled':'';
+  const attrs='autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"';
+  const mates=showSongs(showOf(s));
+  openSheet(`<h3>MA2用一覧　M${esc(s.mNo||'?')} ${esc(s.title)}</h3>
+    <div class="ma-seq"><label>送り先シーケンス <input type="text" id="maSeq" inputmode="numeric" value="${esc(maSeqOf(s))}" ${attrs} ${dis}></label>
+      <span>${offset?`枝番の曲なので、Q番号に +${offset}`:''}</span></div>
+    <div id="maRows"></div>
+    <div class="ma-pad" id="maPad" hidden><output id="maVal"></output><p id="maHelp" aria-live="polite"></p>
+      <div class="ma-keys">${MA_KEYS.map(k=>`<button data-key="${k}">${k}</button>`).join('')}</div>
+      <div class="acts"><button class="btn" id="maCancel">やめる</button><button class="btn main" id="maApply">決定</button></div></div>
+    <p style="font-size:12px;color:#5a6170;margin:8px 0 0">黄色は手で直した値です。Infoをタップするとボタンが出て、決定すると箱の次のQが動きます。一番最後のQと小数点のQは、Infoを書きません。自動の「.」は、卓の名前が空のときだけ入れます。ここでは卓には何も送りません。</p>
+    <div class="acts"><button class="btn" id="maClose">閉じる</button>
+      ${mates.length>1?'<button class="btn" id="maShow">公演の全曲をMac用に保存</button>':''}
+      <button class="btn main" id="maOne">この曲をMac用に保存</button></div>
+    <div id="maMsg" aria-live="polite"></div>`,
+  el=>{
+    el.classList.add('wide');
+    const box=el.querySelector('#maRows'), msg=el.querySelector('#maMsg');
+    const note=x=>{
+      const btn=!locked && (x.handName||x.handInfo) ? '<button data-auto>自動に戻す</button>' : '';
+      return x.warn.map(esc).join('／')+btn;
+    };
+    /* 入力中に表を作り直すと入力欄が外れるので、値と注意書きだけ書き換える */
+    const refresh=()=>{
+      maList(song()).forEach(x=>{
+        const row=box.querySelector(`[data-cue="${x.id}"]`); if(!row) return;
+        ['name','info'].forEach(k=>{
+          const i=row.querySelector(`[data-k="${k}"]`);
+          if(i!==document.activeElement) i.value=x[k];
+          i.classList.toggle('hand',k==='name'?x.handName:x.handInfo);
+        });
+        row.querySelector('.ma-note').innerHTML=note(x);
+      });
+    };
+    const list=maList(s);
+    box.innerHTML=list.length?`<div class="ma-row" style="border:0;font-size:12px;color:#5a6170"><span>Q</span><span>ネーム</span><span>Info</span></div>`
+      +list.map(x=>`<div class="ma-row" data-cue="${x.id}"><b>${esc(x.q)}</b>
+        <input type="text" data-k="name" aria-label="Q ${esc(x.q)} のネーム" value="${esc(x.name)}" ${attrs} ${dis}>
+        <input type="text" data-k="info" aria-label="Q ${esc(x.q)} のInfo" value="${esc(x.info)}" readonly inputmode="none" ${x.noInfo?'tabindex="-1"':''} ${dis}>
+        <div class="ma-note"></div></div>`).join('')
+      :'<p>この曲にはまだQがありません。</p>';
+    refresh();
+    /* Info のボタン。最初に数字を押すと打ち直し、/ や区切りや ⌫ は今の値に続ける */
+    const padEl=el.querySelector('#maPad'), val=el.querySelector('#maVal'), help=el.querySelector('#maHelp');
+    let padCue=null, buf='', fresh=true;
+    const closePad=()=>{ padCue=null; padEl.hidden=true; box.querySelectorAll('.sel').forEach(i=>i.classList.remove('sel')); document.activeElement?.blur?.(); };
+    const showPad=(msg)=>{
+      val.textContent=buf;
+      const bpb=+song().beatsPerBar||4, n=maLength(buf,bpb);
+      help.textContent=msg || (n?`合計 ${Math.floor(n/bpb)}小節${n%bpb?` と ${n%bpb}拍`:''}`:'');
+    };
+    box.addEventListener('click',e=>{
+      const i=e.target.closest('input[data-k="info"]'); if(!i || locked) return;
+      const id=i.closest('[data-cue]').dataset.cue, item=maList(song()).find(x=>x.id===id);
+      if(!item || item.noInfo) return;
+      closePad(); padCue=id; buf=item.info; fresh=true; i.classList.add('sel'); padEl.hidden=false;
+      showPad(`Q ${item.q} の長さ。決定すると次のQが動きます`);
+      i.scrollIntoView({block:'nearest'});
+    });
+    padEl.querySelector('.ma-keys').addEventListener('click',e=>{
+      const k=e.target.closest('[data-key]')?.dataset.key; if(!k || !padCue) return;
+      if(k==='全消し') buf='';
+      else if(k==='⌫') buf=buf.replace(/\s*\S$/,'');
+      else if(k==='区切り') buf=buf.trim()?buf.trimEnd()+'  ':'';
+      else if(k==='/') buf+=/\d$/.test(buf)?'  /':'/';
+      else buf=fresh?k:buf+k;
+      fresh=false; showPad();
+    });
+    el.querySelector('#maCancel').onclick=closePad;
+    el.querySelector('#maApply').onclick=()=>{
+      if(!padCue) return;
+      const text=buf.trim(), r=maMove(padCue,text);
+      if(r.error){ showPad(r.error); return; }
+      closePad(); refresh();
+      msg.innerHTML=`<p style="color:#0f8a5f">${r.moved?`Q ${esc(r.q)} を動かしました（「元に戻す」で戻せます）`:'長さは変わっていません'}</p>`;
+    };
+    box.addEventListener('change',e=>{
+      const i=e.target.closest('[data-k]'); if(!i) return;
+      maSetValue(i.closest('[data-cue]').dataset.cue,{[i.dataset.k]:i.value}); refresh();
+    });
+    box.addEventListener('click',e=>{
+      if(!e.target.closest('[data-auto]')) return;
+      const id=e.target.closest('[data-cue]').dataset.cue;
+      maSetValue(id,{name:null,info:null}); refresh();
+    });
+    el.querySelector('#maSeq').addEventListener('change',e=>{
+      if(locked) return;
+      const v=fix9(e.target.value).normalize('NFKC').trim(); e.target.value=v;
+      const cur=song(), next=!v || v===maParseNo(cur).seq ? undefined : v;
+      if(next!==cur.maSeq){ pushUndo(); if(next===undefined) delete cur.maSeq; else cur.maSeq=next; saveSong(); }
+      e.target.value=maSeqOf(cur);
+    });
+    const save=async(songsToSave,file)=>{
+      document.activeElement?.blur?.();
+      const bad=songsToSave.filter(x=>!maSeqOk(maSeqOf(x)));
+      if(bad.length){ msg.innerHTML=`<p style="color:#a1260f">送り先シーケンスが数字になっていない曲があります：${bad.map(x=>'M'+esc(x.mNo||'?')).join('、')}</p>`; return; }
+      const data=maFileData(songsToSave), r=await saveFile(file,data,'application/json');
+      if(r==='ok') msg.innerHTML=`<p style="color:#0f8a5f">保存しました：${esc(file)}</p>`;
+      else if(r==='cancel') msg.innerHTML='<p style="color:#5a6170">保存をやめました。</p>';
+      else { msg.innerHTML='<p style="font-size:13px">ファイルとして保存できない環境なので、下の文字をコピーしてください。</p><textarea readonly></textarea>'; msg.querySelector('textarea').value=data; }
+    };
+    el.querySelector('#maClose').onclick=()=>{ document.activeElement?.blur?.(); closeSheet(false); };
+    el.querySelector('#maOne').onclick=()=>save([song()],'MA_'+songName(song())+'.json');
+    const all=el.querySelector('#maShow');
+    if(all) all.onclick=()=>save(showSongs(showOf(song())).filter(x=>maList(x).length),'MA_'+cleanName(showLabel(showOf(song()))+'_'+today())+'.json');
+  });
+}
+$('maBtn').onclick=openMa;
+
 /* ───────── A4のPDF（ページの中で作る。16段で1枚） ───────── */
 const PDF_ROWS=16;
 const FONT='"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif';
@@ -1584,7 +1983,8 @@ function drawRowPdf(g,s,row,ri,info){
   const secTxt=row.section || (ci0.cont && !inkInSec(row.id)?'↓':'');
   g.strokeStyle='#000'; g.lineWidth=1.1; g.strokeRect(31.5,y-11.4,68.5,22.8);
   if(secTxt) drawText(g,secTxt,66,y+0.5,15.5,'#000','center',63);
-  if(rowChanged(row)) drawText(g,barsLabel(s,row),112,y+0.5,15,'#000','center',28);
+  /* PDFは、使っていない段（曲より後ろの空きの線）には数字を出さない */
+  if(rowChanged(row) || info.rowInfo[row.id]?.idle===false) drawText(g,barsLabel(s,row),112,y+0.5,15,'#000','center',28);
   drawLine(g,LEFT,y,LEFT+width,y,'#000',1.1);
   drawLine(g,LEFT,y-T,LEFT,y+T,'#000',1.1);
   bars.forEach(it=>{
@@ -1606,6 +2006,10 @@ function drawRowPdf(g,s,row,ri,info){
     g.beginPath(); g.arc(x,cy,14,0,Math.PI*2); g.fillStyle='#fff'; g.fill(); g.strokeStyle='#0a7cff'; g.lineWidth=1.4; g.stroke();
     drawText(g,String(ci.no),x,cy+0.5,15,'#0a7cff','center',23);
     if(c.name) drawText(g,c.name,x+17,cy,12,'#333','left',120);
+  });
+  (row.marks||[]).forEach(k=>{
+    const it=byId[k.barId]; if(!it || !it.vis.includes(k.beat)) return;
+    drawText(g,k.t,cueX(it,k.beat),y+9,13,'#000','center',40,true);
   });
 }
 /* 上の表。1枚目はすべて、2枚目以降は M/No. と曲名だけを入れる */
@@ -1700,6 +2104,13 @@ const songName=s=>cleanName([s.mNo?'M'+s.mNo:'', s.title||'', today()].filter(Bo
 /* 'ok'＝保存先に渡した、'cancel'＝やめた、'fail'＝この環境では保存できない */
 async function saveFile(name,data,type){
   if(window.claude){
+    /* iPadでは先に共有画面（AirDrop・Dropbox）を試す。このページで使えないときは、下のダウンロードに回る */
+    if(navigator.maxTouchPoints>1){
+      try{
+        const file=new File([data],name,{type});
+        if(navigator.canShare?.({files:[file]})){ await navigator.share({files:[file]}); return 'ok'; }
+      }catch(e){ if(e?.name==='AbortError') return 'cancel'; }
+    }
     try{ const dl=await window.claude.use?.('downloads'); if(!dl) return 'fail'; await dl.save({filename:name,data}); return 'ok'; }
     catch(e){ return e?.code==='declined'?'cancel':'fail'; }
   }
@@ -1712,7 +2123,7 @@ async function saveFile(name,data,type){
   }catch(e){ return e?.name==='AbortError'?'cancel':'fail'; }
 }
 const WHERE=()=>window.claude
-  ? '保存先：Claudeのアプリで開いていると共有画面が出て、Dropboxなどを選べます。Safariでは「ダウンロード」に入ります（iPadの設定→Safari→ダウンロードで場所を変えられます）。'
+  ? '保存先：共有画面が出たら、AirDropや「ファイルに保存」（Dropbox）を選べます。出ずにダウンロードに入るときは、Claudeのアプリで開くと共有画面が出ます。'
   : '保存先：iPadでは共有画面が出るので、「ファイルに保存」からDropboxなどを選べます。';
 function openSave(pdfOnly){
   const s=song(), first=songName(s);
