@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="箱譜ツール">
@@ -114,6 +114,8 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 .score.m-pen,.score.m-erase{touch-action:pan-x pan-y}
 /* ペン・消しゴム中は、指や手のひらが触れても画面が動かないようにする（移動とズームは2本指） */
 .wrap.drawing{touch-action:none}
+html,body{touch-action:pan-x pan-y}
+html.native-zoom,html.native-zoom *{touch-action:auto!important}
 #zoomReset{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:30;display:none}
 .score.m-pen.finger,.score.m-erase.finger{touch-action:none}
 .score.m-pen,.score.m-erase{cursor:crosshair}
@@ -1233,6 +1235,9 @@ memoCanvases.forEach(c=>{
 
 /* ───────── 2本指でズームと移動 ───────── */
 let pinch=null;
+/* ブラウザ自体が拡大されている間は、自前のズームを止めて、2本指で戻せるようにする */
+const nativeZoomed=()=>(window.visualViewport?.scale||1)>1.02;
+window.visualViewport?.addEventListener('resize',()=>document.documentElement.classList.toggle('native-zoom',nativeZoomed()));
 const twoFingers=e=>e.touches.length===2 && ![...e.touches].some(t=>t.touchType==='stylus');
 const spread=e=>{ const [a,b]=e.touches; return {d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY), x:(a.clientX+b.clientX)/2, y:(a.clientY+b.clientY)/2}; };
 /* 1本目の指で始まった操作は取り消す */
@@ -1293,13 +1298,14 @@ function endPinch(){
 }
 $('wrap').addEventListener('touchstart',e=>{
   if(e.touches.length===1){ endPinch(); two=null; hold=false; }
-  if(!twoFingers(e)) return;
+  if(!twoFingers(e) || nativeZoomed()) return;
   e.preventDefault();
   if(penBusy()) return;
   dropGesture(); two=spread(e); hold=true;
 },{passive:false});
 $('wrap').addEventListener('touchmove',e=>{
   /* 2本指の操作のあと、残った1本指でスクロールしないように、全部離れるまで止める */
+  if(nativeZoomed()) return;
   if(hold || twoFingers(e)) e.preventDefault();
   if(!two || !twoFingers(e)) return;
   const p=spread(e);
@@ -1348,7 +1354,7 @@ $('wrap').addEventListener('touchend',e=>{
   glide=requestAnimationFrame(step);
 });
 $('wrap').addEventListener('touchcancel',()=>{ one=null; });
-['gesturestart','gesturechange'].forEach(type=>$('wrap').addEventListener(type,e=>e.preventDefault()));
+['gesturestart','gesturechange'].forEach(type=>document.addEventListener(type,e=>{ if(!nativeZoomed()) e.preventDefault(); },{passive:false}));
 $('zoomReset').onclick=()=>{ zoom=1; applyZoom(); sizeInk(); drawInk(); drawMemos(); $('wrap').scrollLeft=0; };
 
 /* 消しゴムが通った所のQを消す */
@@ -1858,7 +1864,7 @@ function openMa(){
     <div class="ma-pad" id="maPad" hidden><output id="maVal"></output><p id="maHelp" aria-live="polite"></p>
       <div class="ma-keys">${MA_KEYS.map(k=>`<button data-key="${k}">${k}</button>`).join('')}</div>
       <div class="acts"><button class="btn" id="maCancel">やめる</button><button class="btn main" id="maApply">決定</button></div></div>
-    <p style="font-size:12px;color:#5a6170;margin:8px 0 0">黄色は手で直した値です。Infoをタップするとボタンが出て、決定すると箱の次のQが動きます。一番最後のQと小数点のQは、Infoを書きません。自動の「.」は、卓の名前が空のときだけ入れます。ここでは卓には何も送りません。</p>
+    <p style="font-size:12px;color:#5a6170;margin:8px 0 0">黄色は手で直した値です。Infoをタップするとボタンが出て、決定すると箱の次のQが動きます。一番最後のQと小数点のQは、Infoを書きません。卓にすでにネームがあるQを上書きするかは、Macの送信ツールで選びます。ここでは卓には何も送りません。</p>
     <div class="acts"><button class="btn" id="maClose">閉じる</button>
       ${mates.length>1?'<button class="btn" id="maShow">公演の全曲をMac用に保存</button>':''}
       <button class="btn main" id="maOne">この曲をMac用に保存</button></div>
