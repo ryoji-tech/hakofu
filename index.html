@@ -71,9 +71,10 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
     <button class="tb" id="lockBtn" aria-pressed="false">🔓 ロック</button>
     <button class="tb" id="undoBtn">↶ 元に戻す</button>
     <button class="tb" id="sortBtn">Q整数ソート</button>
-    <button class="tb" id="pdfBtn">PDF</button>
-    <button class="tb" id="maBtn">MA2</button>
-    <button class="tb" id="menuBtn">SAVE・読込</button>
+    <button class="tb" id="fileBtn">📄 ファイル</button>
+    <button class="tb fileonly" id="pdfBtn">PDF</button>
+    <button class="tb fileonly" id="maBtn">MA2</button>
+    <button class="tb fileonly" id="menuBtn">SAVE・読込</button>
   </div>
   </div>
 </div>
@@ -84,6 +85,11 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 .tab{flex:none;min-height:44px;border:1px solid #c9cdd4;background:#fff;border-radius:10px;padding:0 14px;cursor:pointer;font-size:15px}
 .tab.on{background:#111;color:#fff;border-color:#111}
 .tab.add{border-style:dashed;color:#444}
+.bar .tb.fileonly{display:none}
+.sheet .chip.on{background:var(--accent,#111);color:#fff;border-color:var(--accent,#111)}
+.tb[data-mode=erase]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.tb[data-mode=erase][data-stay="1"]::after{content:' 📌'}
+.tab .tabink,.sltitle .tabink{vertical-align:middle;background:#fff;border-radius:6px;padding:1px 3px;margin-left:2px}
 .tab.show{background:#e6e9ef;font-weight:700;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .showlist .btn{margin:0;text-align:left}
 .showlist .btn.cur{background:#111;color:#fff}
@@ -260,6 +266,7 @@ const LEFT = 164, BAR_W = 64, ROW_H = 84, LINE_Y = 52, CUE_Y = 26, MARK_Y = 60, 
 const LS_KEY = 'hakofu-ipad-v1';
 const LOCK_KEY = 'hakofu-lock';
 const SCRATCH_KEY = 'hakofu-scratch';
+const ERASE_KEY = 'hakofu-erase-stay'; // 消しゴムを離したあと、元のツールに戻らない（端末ごとの設定）
 const FINGER_KEY = 'hakofu-finger'; // 端末ごとの設定（社外ペンは指と同じ扱いになるため覚えておく）
 /* 候補は1段ずつ。番号ごとに A, A', A'', A''' を並べる */
 const SECTIONS = [
@@ -283,7 +290,7 @@ function newSong(){
 }
 
 /* ───────── 状態 ───────── */
-let songs=[], ink={}, currentId=null, mode='q', prevMode='q', penColor='#111111', fingerDraw=false, locked=false, scratchErase=true;
+let songs=[], ink={}, currentId=null, mode='q', prevMode='q', penColor='#111111', fingerDraw=false, locked=false, scratchErase=true, eraseStay=false;
 let undoStack=[];
 const song = () => songs.find(s=>s.id===currentId);
 const inkOf = id => (ink[id] ||= {strokes:[],v:2});
@@ -423,6 +430,8 @@ function barsSvg(s,row){
     const dash=(it.b.beats!=null || it.b.cut?.length)?' stroke-dasharray="3 3"':'';
     o+=`<line x1="${x}" y1="${y-12}" x2="${x}" y2="${y+4}" stroke="#111" stroke-width="${thick?2.6:1.5}"${dash}/>`;
   });
+  /* 小節の続きを、ペンで右へ引っ張ると増える。そのしるしの薄い点線（画面だけ。PDFには出さない） */
+  if(!row.end) o+=`<line x1="${width+6}" y1="${y}" x2="${width+40}" y2="${y}" stroke="#c9cdd4" stroke-width="1.5" stroke-dasharray="2 5"/>`;
   /* 終止線（細い線＋太い線）と END */
   if(row.end){
     o+=`<line x1="${width-6}" y1="${y-12}" x2="${width-6}" y2="${y+4}" stroke="#111" stroke-width="1.5"/>`;
@@ -458,8 +467,6 @@ function renderRows(){
       h+=`<span class="mark${usedMarks.has(k.id)?'':' far'}" data-cue="${k.id}" style="left:${cueX(it,k.beat)}px">${esc(k.t)}</span>`;
     });
     row.bars.forEach(b=>{ if(b.note && !byId[b.id].hide){ const it=byId[b.id]; h+=`<span class="note" style="left:${LEFT+it.x+2}px">${esc(b.note)}</span>`; } });
-    h+=`<button class="plus" data-act="plus" style="left:${LEFT+width+(row.end?58:14)}px" aria-label="小節を足す">＋</button>`;
-    if(rowChanged(row)) h+=`<button class="back8" data-act="back8" style="left:${LEFT+width+(row.end?106:62)}px" aria-label="8小節に戻す">↺ 8</button>`;
     return h+'</div>';
   }).join('');
   $('rows').innerHTML=html;
@@ -484,9 +491,23 @@ const showLabel = n => n||'公演名なし';
 const showNames = () => [...new Set(songs.map(showOf))];
 const showSongs = n => songs.filter(s=>showOf(s)===n);
 const lastInShow = {};
+/* 曲名・曲番号を手書きだけで書いたときは、その手書きのままタブに出す（上の欄の線を白い札に縮めて描く） */
+function tabInk(s,key){
+  const st=(ink[s.id]?.strokes||[]).filter(k=>k.r==='memo-'+key && k.p && k.p.length>=2); if(!st.length) return '';
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  st.forEach(k=>{ for(let i=0;i<k.p.length;i+=2){ x0=Math.min(x0,k.p[i]); x1=Math.max(x1,k.p[i]); y0=Math.min(y0,k.p[i+1]); y1=Math.max(y1,k.p[i+1]); } });
+  const pad=4; x0-=pad; y0-=pad; x1+=pad; y1+=pad;
+  const bw=Math.max(x1-x0,12), bh=Math.max(y1-y0,24), H=26, sc=H/bh, W=Math.min(Math.round(bw*sc),170);
+  const d=st.map(k=>{ let t='M'+k.p[0]+' '+k.p[1]; for(let i=2;i<k.p.length;i+=2) t+='L'+k.p[i]+' '+k.p[i+1]; if(k.p.length===2) t+='l0 .01'; return `<path d="${t}" stroke="${esc(k.c||'#111')}" stroke-width="${Math.max((k.w||2.2)*1.8,1.5/sc).toFixed(1)}"/>`; }).join('');
+  return `<svg class="tabink" width="${W}" height="${H}" viewBox="${x0.toFixed(1)} ${y0.toFixed(1)} ${bw.toFixed(1)} ${bh.toFixed(1)}" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+}
+const tabLabel=s=>{
+  const no=s.mNo||tabInk(s,'mNo')||'?', ti=s.title?esc(s.title):(tabInk(s,'title')||'(無題)');
+  return `M${s.mNo?esc(no):no} ${ti}`;
+};
 function renderTabs(){
   const cur=showOf(song()); lastInShow[cur]=currentId;
-  $('tabs').innerHTML=`<button class="tab show" data-song="show">📁 ${esc(showLabel(cur))} ▾</button>`+showSongs(cur).map(s=>`<button class="tab${s.id===currentId?' on':''}" data-song="${s.id}">M${esc(s.mNo||'?')} ${esc(s.title)||'(無題)'}</button>`).join('')
+  $('tabs').innerHTML=`<button class="tab show" data-song="show">📁 ${esc(showLabel(cur))} ▾</button>`+showSongs(cur).map(s=>`<button class="tab${s.id===currentId?' on':''}" data-song="${s.id}">${tabLabel(s)}</button>`).join('')
     +`<button class="tab add" data-song="+">＋ 曲を追加</button>`;
 }
 function renderHead(){
@@ -499,10 +520,10 @@ function renderTimes(){
   $('times').textContent = bpm>0 ? `1Beat ${(60/bpm).toFixed(2)}s ／ 1Bar ${(60/bpm*bpb).toFixed(2)}s ／ 8Bars ${(60/bpm*bpb*8).toFixed(2)}s` : 'BPMを入れると1拍・1小節・8小節の秒数が出ます';
 }
 const HINTS={
-  mark:'上で印を選んで、拍の位置をタップすると、段の線の下に置けます。同じ印をもう一度タップすると消えます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（MA2の一覧に出ます）。薄い色の印は、Qから遠いのでネームに入りません。',
-  q:'拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
+  mark:'上で印を選んで、拍の位置をタップすると、段の線の下に置けます。ペンで斜線を引くと小節・拍が消え、小節の終わりの点線から右へ引っ張ると増えます。同じ印をもう一度タップすると消えます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（MA2の一覧に出ます）。薄い色の印は、Qから遠いのでネームに入りません。',
+  q:'ペンで小節の上に斜線を引くと、その小節（細い斜線なら、その拍）を消せます。拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
   text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
-  pen:'箱譜と上の欄に、手書きのまま書けます。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
+  pen:'箱譜と上の欄に、手書きのまま書けます。小節の終わりの点線からペンで右へ引っ張ると、小節が増えます。小節の上に斜線を1本引くと、その小節を消せます。細い斜線なら、その拍だけ消せます（「元に戻す」で戻せます）。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
   erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
 };
 let markSel='v', markOwn='';  /* 今置く印と、自分で入力した印 */
@@ -536,6 +557,7 @@ function putMark(rowEl,x){
 }
 function renderMode(){
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
+  document.querySelector('[data-mode=erase]').dataset.stay=eraseStay?'1':'';
   const sc=$('score'); sc.className='score m-'+mode+(fingerDraw?' finger':'');
   $('penOpts').style.display=(mode==='pen'||mode==='erase')?'flex':'none';
   document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b.dataset.color===penColor));
@@ -918,7 +940,8 @@ function undo(){
 
 /* ───────── 段の上の操作 ───────── */
 const sc=$('score');
-function pt(e){ const r=sc.getBoundingClientRect(); return {x:(e.clientX-r.left)/zoom-sc.clientLeft, y:(e.clientY-r.top)/zoom-sc.clientTop}; }
+function ptc(x,y){ const r=sc.getBoundingClientRect(); return {x:(x-r.left)/zoom-sc.clientLeft, y:(y-r.top)/zoom-sc.clientTop}; }
+function pt(e){ return ptc(e.clientX,e.clientY); }
 function rowElAtY(y){ for(const el of document.querySelectorAll('.row')){ if(y>=el.offsetTop && y<el.offsetTop+el.offsetHeight) return el; } return null; }
 function rowOf(el){ return song().rows.find(r=>r.id===el.dataset.row); }
 function barAt(row,x){ const {g}=geom(song(),row); const lx=x-LEFT; return g.find(it=>lx>=it.x && lx<it.x+it.w)||null; }
@@ -938,11 +961,23 @@ let gesture=null, lastPT='mouse';
   if(mode==='q'){
     if(!scratchErase) return;
     if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
+  }else if(mode==='mark'){
+    if(type==='touchstart' && e.target.closest?.('button,input')) return;
   }else if(mode!=='pen' && mode!=='erase') return;
   if([...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
 },{passive:false}));
 
+/* ペンのタップでボタン（セクション名・小節数など）を開く：消しゴム以外のどのモードでも。
+   ペン先ではクリックが来ないことがあるので、押して離した動きから自分で判定する（クリックが来たときは二重に開かない） */
+let penTap=null, lastAct=0;
+sc.addEventListener('pointerup',e=>{
+  const T=penTap; penTap=null;
+  if(!T || e.pointerId!==T.pid || mode==='erase' || locked || !T.b.isConnected) return;
+  if(Date.now()-T.t<500 && Math.hypot(e.clientX-T.x,e.clientY-T.y)<8) doAct(T.b);
+});
+sc.addEventListener('pointercancel',()=>{ penTap=null; });
 sc.addEventListener('pointerdown',e=>{
+  penTap=(e.pointerType==='pen' && mode!=='erase' && mode!=='pen') ? (b=>b?{b,pid:e.pointerId,x:e.clientX,y:e.clientY,t:Date.now()}:null)(e.target.closest?.('[data-act]')) : null;
   lastPT=e.pointerType; const p=pt(e);
   if(mode==='pen'||mode==='erase'){
     if(!canDraw(e)) return;
@@ -950,9 +985,9 @@ sc.addEventListener('pointerdown',e=>{
     e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){}
     if(mode==='pen'){
       const el=rowElAtY(p.y); if(!el) return;
-      gesture={type:'pen',t:Date.now(),pt:e.pointerType,pid:e.pointerId,row:el.dataset.row,top:el.offsetTop,p:[r1(p.x),r1(p.y-el.offsetTop)],lx:p.x,ly:p.y};
+      gesture={type:'pen',t:Date.now(),pt:e.pointerType,pid:e.pointerId,row:el.dataset.row,top:el.offsetTop,p:[r1(p.x),r1(p.y-el.offsetTop)],lx:p.x,ly:p.y,btn:e.pointerType!=='touch'?e.target.closest?.('[data-act]'):null};
       clearLive(); paintLive();
-    }else{ gesture={type:'erase',t:Date.now(),pt:e.pointerType,pid:e.pointerId,did:false,lx:p.x,ly:p.y}; eraseAt(p,p); eraseCues(p,p); eraseSections(p,p); }
+    }else{ gesture={type:'erase',t:Date.now(),pt:e.pointerType,pid:e.pointerId,did:false,cx:e.clientX,cy:e.clientY}; eraseSeg({x:e.clientX,y:e.clientY},{x:e.clientX,y:e.clientY}); }
     return;
   }
   const cueEl=e.target.closest('.cue');
@@ -963,7 +998,7 @@ sc.addEventListener('pointerdown',e=>{
   }
   if(e.target.closest('button')) return;
   const rowEl=e.target.closest('.row'); if(!rowEl) return;
-  if(mode==='mark') gesture={type:'tapm',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false};
+  if(mode==='mark') gesture={type:'tapm',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
   if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
 });
 sc.addEventListener('pointermove',e=>{
@@ -980,7 +1015,7 @@ sc.addEventListener('pointermove',e=>{
       G.p.push(r1(p.x),r1(p.y-G.top)); G.lx=p.x; G.ly=p.y;
     }
     if(!liveReq) liveReq=requestAnimationFrame(paintLive);
-  }else if(G.type==='erase'){ const p=pt(e); eraseAt({x:G.lx,y:G.ly},p); eraseCues({x:G.lx,y:G.ly},p); eraseSections({x:G.lx,y:G.ly},p); G.lx=p.x; G.ly=p.y; }
+  }else if(G.type==='erase'){ eraseMove(G,e); }
   else if(G.type==='cue'){
     if(!G.moved && Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>6){ G.moved=true; G.el.classList.add('drag'); }
     /* ぐるぐるし始めたら（往復しているので）丸は動かさない */
@@ -1001,15 +1036,26 @@ function endGesture(e,cancel){
       return;
     }
   }
-  if(G.type==='pen'){
+  if((G.type==='tapq'||G.type==='tapm') && !cancel && G.pt!=='touch' && G.path && G.path.length>=4){
+    /* 「Qを置く」「印」のときも、ペン（とマウス）の斜線で小節・拍を消し、小節の続きの引っ張りで増やす。指の動きはスクロール */
+    const top=G.rowEl.offsetTop, sl=slashBar(s,{p:G.path.map((v,i)=>i%2?v-top:v),row:G.rowEl.dataset.row});
+    if(sl){ pushUndo(); applySlash(s,sl); saveSong(); saveInk(); drawInk(); renderRows(); if(deferred){ deferred=false; renderAll(); } return; }
+    const ex=extendBars(s,{p:G.path.map((v,i)=>i%2?v-top:v),row:G.rowEl.dataset.row});
+    if(ex){ pushUndo(); addBarsDrag(ex); saveSong(); renderRows(); if(deferred){ deferred=false; renderAll(); } return; }
+  }
+  if(G.type==='pen' && !cancel && G.btn && Date.now()-G.t<500 && G.p.length<=2 && Math.hypot(pt(e).x-G.lx,pt(e).y-G.ly)<6/zoom){
+    if(!locked && G.btn.isConnected) doAct(G.btn);  /* ペンのタップ＝ボタン（セクション・小節数など）。点は残さない */
+  }else if(G.type==='pen'){
     if(!cancel){ const p=pt(e); if(Math.hypot(p.x-G.lx,p.y-G.ly)>=0.2) G.p.push(r1(p.x),r1(p.y-G.top)); }
     /* ペンの線は、iPadに操作を打ち切られても捨てない */
     else if(G.pt==='pen' && G.p.length>=8) cancel=false;
     const hits=!cancel && scratchErase ? scratchHits(G.p,G.row,rowTops()) : null;
-    if(!cancel){ pushUndo(); if(hits) applyScratch(hits); else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:2.2,p:G.p}); saveInk(); }
+    const slash=!cancel && !hits ? slashBar(s,G) : null;
+    const ext=!cancel && !hits && !slash ? extendBars(s,G) : null;
+    if(!cancel){ pushUndo(); if(hits) applyScratch(hits); else if(slash){ applySlash(s,slash); saveSong(); } else if(ext){ addBarsDrag(ext); saveSong(); } else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:2.2,p:G.p}); saveInk(); }
     drawInk();
-    if(!cancel){ const before=s.rows.length; pad(s); if(s.rows.length!==before) saveSong(); if(hits || s.rows.length!==before || inkInSec(G.row)) renderRows(); }
-  }else if(G.type==='erase'){ if(G.did){ saveInk(); if(G.cued||G.sec) saveSong(); renderRows(); if(G.sec) textAfterErase(); else backFromErase(); } }
+    if(!cancel){ const before=s.rows.length; pad(s); if(s.rows.length!==before) saveSong(); if(hits || slash || ext || s.rows.length!==before || inkInSec(G.row)) renderRows(); }
+  }else if(G.type==='erase'){ if(G.did){ saveInk(); drawMemos(); if(G.cued||G.sec) saveSong(); renderRows(); if(G.sec) textAfterErase(); else backFromErase(); } }
   else if(G.type==='cue'){
     G.el.classList.remove('drag');
     if(cancel){ renderRows(); }
@@ -1164,6 +1210,99 @@ function scratchHits(p,rid,tops,u=1){
   if(!hit.length && !cues.size) return null;
   return {strokes:new Set(hit.length?[...hit,...near]:[]), cues};
 }
+/* 小節の上に斜線を1本引くと、その小節を消す（小節数が減って、バーも詰まる）。
+   1拍の幅におさまる細い斜線なら、その拍だけを消す（拍が詰まる。bar.cut）。
+   ほぼ真っすぐで、斜め（25〜80度）、小節線の高さをまたぎ、1つの小節におさまる線だけ。ロック中は消さない */
+function slashBar(s,G){
+  const p=G.p; if(locked || p.length<4) return null;
+  const row=s.rows.find(r=>r.id===G.row); if(!row) return null;
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9,len=0;
+  for(let i=0;i<p.length;i+=2){ x0=Math.min(x0,p[i]); x1=Math.max(x1,p[i]); y0=Math.min(y0,p[i+1]); y1=Math.max(y1,p[i+1]); if(i) len+=Math.hypot(p[i]-p[i-2],p[i+1]-p[i-1]); }
+  const dx=p[p.length-2]-p[0], dy=p[p.length-1]-p[1], chord=Math.hypot(dx,dy);
+  if(chord<22 || len>chord*1.3) return null;
+  const ang=Math.atan2(Math.abs(dy),Math.abs(dx))*180/Math.PI; if(ang<25 || ang>80) return null;
+  if(y1-y0<14 || y0>LINE_Y+8 || y1<LINE_Y-8) return null;
+  const {g}=geom(s,row), mx=(x0+x1)/2-LEFT;
+  const it=g.find(it=>!it.hide && mx>=it.x && mx<it.x+it.w); if(!it) return null;
+  const m=it.w*0.25; if(x0-LEFT<it.x-m || x1-LEFT>it.x+it.w+m) return null;
+  const bw=it.w/it.vis.length;
+  if(it.vis.length>1 && x1-x0<=bw*1.6){  /* 1拍の幅の細い斜線は、その拍だけ */
+    const vi=Math.max(0,Math.min(it.vis.length-1,Math.floor((mx-it.x)/bw)));
+    return {row,it,kind:'beat',beat:it.vis[vi],vi,bw};
+  }
+  if(row.bars.length<2) return null;
+  return {row,it,kind:'bar'};
+}
+/* 小節の終わり（点線のあたり）からペンで右へ真っすぐ引っ張ると、引っ張った長さの拍だけ小節が増える。
+   4拍子なら4拍ぶんで1小節、半端は端数の拍（「5//」のように）になる */
+function extendBars(s,G){
+  const p=G.p; if(locked || p.length<4) return null;
+  const row=s.rows.find(r=>r.id===G.row); if(!row) return null;
+  const {width}=geom(s,row), endX=LEFT+width, bpb=s.beatsPerBar||4, bw=BAR_W/bpb;
+  const x0=p[0], y0=p[1], x1=p[p.length-2], y1=p[p.length-1], dx=x1-x0;
+  if(Math.abs(x0-endX)>22 || Math.abs(y0-LINE_Y)>20 || dx<bw*0.6 || Math.abs(y1-y0)>16) return null;
+  let len=0; for(let i=2;i<p.length;i+=2) len+=Math.hypot(p[i]-p[i-2],p[i+1]-p[i-1]);
+  if(len>Math.hypot(dx,y1-y0)*1.25) return null;
+  const n=Math.round(dx/bw); if(n<1) return null;
+  if(row.bars.length+Math.ceil(n/bpb)>64) return null;
+  return {row,n,bpb};
+}
+/* 端の端数の拍をまとめる：端の「拍だけの小節」が続いているときは1つにつなげ、合計が1小節（拍子ぶん）になったら
+   ふつうの1小節にする（余りは次の端数の拍）。Qと印は拍の位置ごと引き継ぐ */
+const plainPart=b=>b.beats!=null && !b.off && !b.cut?.length;
+function normalizeTail(row,bpb){
+  const bars=row.bars; let i=bars.length; while(i>0 && plainPart(bars[i-1])) i--;
+  const tail=bars.slice(i);
+  if(tail.length>1){
+    const keep=tail[0]; let off=keep.beats;
+    for(const b of tail.slice(1)){
+      const mv=c=>{ if(c.barId===b.id){ c.barId=keep.id; c.beat+=off; } };
+      row.cues.forEach(mv); row.marks?.forEach(mv); off+=b.beats;
+    }
+    keep.beats=off; row.bars=bars.slice(0,i+1);
+  }
+  const last=row.bars[row.bars.length-1];
+  if(last && plainPart(last) && last.beats>=bpb){
+    let left=last.beats-bpb, base=bpb; last.beats=null;
+    while(left>0){
+      const n=Math.min(left,bpb), nb={id:uid(),beats:n===bpb?null:n,off:false};
+      const mv=c=>{ if(c.barId===last.id && c.beat>=base && c.beat<base+n){ c.barId=nb.id; c.beat-=base; } };
+      row.cues.forEach(mv); row.marks?.forEach(mv); row.bars.push(nb); base+=n; left-=n;
+    }
+  }
+}
+function addBarsDrag(c){
+  const row=c.row, last=row.bars[row.bars.length-1];
+  if(last && plainPart(last)) last.beats+=c.n; else row.bars.push({id:uid(),beats:c.n,off:false});
+  normalizeTail(row,c.bpb);
+}
+const applySlash=(s,c)=>c.kind==='beat' ? cutBeat(s,c) : cutBar(s,c);
+/* 段 row の x 範囲 [bx0,bx1) の手書きを消し、右にあるものを w だけ左へ詰める */
+function closeInk(s,row,bx0,bx1,w){
+  const d=inkOf(s.id);
+  d.strokes=d.strokes.filter(k=>{
+    if(k.r!==row.id) return true;
+    let a=1e9,b=-1e9; for(let i=0;i<k.p.length;i+=2){ a=Math.min(a,k.p[i]); b=Math.max(b,k.p[i]); }
+    const c=(a+b)/2; if(c>=bx0 && c<bx1) return false;
+    if(c>=bx1) for(let i=0;i<k.p.length;i+=2) k.p[i]=r1(k.p[i]-w);
+    return true;
+  });
+}
+/* その拍を消す。上のQ・印も消え、拍の中の手書きも消え、右の手書きは詰める */
+function cutBeat(s,{row,it,beat,vi,bw}){
+  const b=it.b, x0=LEFT+it.x+vi*bw;
+  b.cut=[...(b.cut||[]),beat].sort((p,q)=>p-q);
+  row.cues=row.cues.filter(c=>!(c.barId===b.id && c.beat===beat));
+  if(row.marks) row.marks=row.marks.filter(k=>!(k.barId===b.id && k.beat===beat));
+  closeInk(s,row,x0,x0+bw,bw);
+}
+/* その小節を消す。上のQ・印も消え、小節の中の手書きも消え、右の手書きは詰めてずらす */
+function cutBar(s,{row,it}){
+  const bx0=LEFT+it.x;
+  row.bars.splice(row.bars.indexOf(it.b),1);
+  keepOnBars(row,new Set(row.bars.map(b=>b.id)));
+  closeInk(s,row,bx0,bx0+it.w,it.w);
+}
 function applyScratch(h){
   const d=inkOf(currentId); d.strokes=d.strokes.filter(k=>!h.strokes.has(k));
   if(h.cues.size){ removeCues(h.cues); saveSong(); }
@@ -1173,7 +1312,23 @@ function eraseAt(a,b,tops=rowTops(),R=12){
   const st=inkOf(currentId).strokes;
   const keep=st.filter(k=>{ const top=tops[k.r]; if(top==null) return true; const p=k.p;
     for(let i=0;i<p.length;i+=2){ const j=i+2<p.length?i+2:i; if(distSS(a,b,p[i],p[i+1]+top,p[j],p[j+1]+top)<R) return false; } return true; });
-  if(keep.length!==st.length){ if(!gesture.did){ pushUndo(); gesture.did=true; } inkOf(currentId).strokes=keep; drawInk(); }
+  if(keep.length!==st.length){ if(!gesture.did){ pushUndo(); gesture.did=true; } inkOf(currentId).strokes=keep; drawInk(); return true; }
+  return false;
+}
+/* 消しゴムが通った所を、段と上の欄のどちらでも消す（a→b は画面の座標）。
+   上の欄で押し始めても、押したまま段まで引っ張れば段の線も消え、段から上の欄へ引っ張っても同じ */
+function eraseSeg(a,b){
+  const pa=ptc(a.x,a.y), pb=ptc(b.x,b.y);
+  eraseAt(pa,pb); eraseCues(pa,pb); eraseSections(pa,pb);
+  memoCanvases.forEach(c=>{
+    const r=c.getBoundingClientRect(); if(!r.width) return; const k=MEMO_W/r.width, rid='memo-'+c.dataset.memo;
+    if(eraseAt({x:(a.x-r.left)*k,y:(a.y-r.top)*k},{x:(b.x-r.left)*k,y:(b.y-r.top)*k},{[rid]:0},MEMO_R)) drawMemo(c);
+  });
+}
+/* 動いた間の細かい点もすべて通す（速く動かしても、曲がった線の途中を飛ばさない） */
+function eraseMove(G,e){
+  const evs=e.getCoalescedEvents?e.getCoalescedEvents():[]; if(!evs.length) evs.push(e);
+  for(const ev of evs){ const b={x:ev.clientX,y:ev.clientY}; eraseSeg({x:G.cx,y:G.cy},b); G.cx=b.x; G.cy=b.y; }
 }
 
 /* ───────── 上のメモ欄の手書き ─────────
@@ -1200,12 +1355,12 @@ memoCanvases.forEach(c=>{
     e.preventDefault(); try{ c.setPointerCapture(e.pointerId); }catch(_){}
     const p=at(e);
     gesture={type:'memo',t:Date.now(),erase:mode==='erase',pid:e.pointerId,did:false,moved:false,sx:p.x,sy:p.y,lx:p.x,ly:p.y,p:[r1(p.x),r1(p.y)]};
-    if(gesture.erase) eraseAt(p,p,{[rid]:0},MEMO_R), drawMemo(c);
+    if(gesture.erase){ gesture.cx=e.clientX; gesture.cy=e.clientY; eraseSeg({x:e.clientX,y:e.clientY},{x:e.clientX,y:e.clientY}); }
   });
   c.addEventListener('pointermove',e=>{
     const G=gesture; if(!G || G.type!=='memo' || e.pointerId!==G.pid) return;
     const p=at(e); if(Math.hypot(p.x-G.sx,p.y-G.sy)>8) G.moved=true;
-    if(G.erase){ eraseAt({x:G.lx,y:G.ly},p,{[rid]:0},MEMO_R); drawMemo(c); }
+    if(G.erase){ eraseMove(G,e); }
     else{
       let added=false;
       const evs=e.getCoalescedEvents?e.getCoalescedEvents():[]; if(!evs.length) evs.push(e);
@@ -1224,9 +1379,10 @@ memoCanvases.forEach(c=>{
     if(!G.erase){ if(!cancel){
       const hits=scratchErase ? scratchHits(G.p,rid,{[rid]:0},2.2) : null;
       pushUndo(); if(hits) applyScratch(hits); else inkOf(currentId).strokes.push({r:rid,c:penColor,w:2.2,p:G.p}); saveInk(); } }
-    else if(G.did){ saveInk(); backFromErase(); }
+    else if(G.did){ saveInk(); if(G.cued||G.sec) saveSong(); if(G.cued||G.sec) renderRows(); if(G.sec) textAfterErase(); else backFromErase(); }
     else if(!cancel && !locked && song()[key]){ pushUndo(); song()[key]=''; saveSong(); $('f_'+key).value=''; renderTabs(); renderTimes(); if(key==='beatsPerBar') renderRows(); backFromErase(); } // 線に当たらなければ（タップでもなぞりでも）文字を空に
     drawInk(); drawMemo(c);
+    if(key==='mNo'||key==='title') renderTabs();
     if(deferred){ deferred=false; renderAll(); }
   };
   c.addEventListener('pointerup',e=>end(e,false));
@@ -1392,7 +1548,11 @@ sc.addEventListener('click',e=>{
 /* ボタン（段番号・セクション・＋） */
 sc.addEventListener('click',e=>{
   if((mode==='pen'||mode==='erase') && lastPT!=='touch') return;
-  const b=e.target.closest('[data-act]'); if(!b || locked) return;
+  const b=e.target.closest('[data-act]'); if(!b || locked || Date.now()-lastAct<700) return;
+  doAct(b);
+});
+function doAct(b){
+  lastAct=Date.now();
   const rowEl=b.closest('.row'); const row=rowOf(rowEl);
   if(b.dataset.act==='sec' && mode==='erase' && row.section){ pushUndo(); row.section=''; saveSong(); renderRows(); textAfterErase(); return; }
   if(b.dataset.act==='sec') openSection(row);
@@ -1400,7 +1560,7 @@ sc.addEventListener('click',e=>{
   if(b.dataset.act==='nbars') openBars(row);
   if(b.dataset.act==='back8'){ pushUndo(); resetBars(row); saveSong(); renderRows(); }
   if(b.dataset.act==='rowmenu') openRowMenu(row);
-});
+}
 
 /* ───────── シート（入力パネル） ───────── */
 let sheetOpen=false, onClose=null, openedAt=0;
@@ -1500,7 +1660,8 @@ function openBars(row){
     ${[0,8].map(from=>`<div class="chips">${[1,2,3,4,5,6,7,8].map(i=>`<button class="chip" data-n="${from+i}">${from+i}</button>`).join('')}</div>`).join('')}
     <div class="fld">端数の拍があるときや17小節以上は、ここに入力（例：2// は2小節と2拍）<input type="text" id="nbIn" value="${esc(now)}" inputmode="decimal" autocomplete="off"></div>
     <div class="chips"><button class="chip" data-beat>／ 1拍足す</button><button class="chip" data-clear>入力を消す</button></div>
-    <p style="margin:6px 0 0;font-size:13px;color:#5a6170">短くすると、なくなる小節のQも消えます（「元に戻す」で戻せます）。</p>
+    <p id="nbPrev" style="margin:6px 0 0;font-weight:700;min-height:1.5em"></p>
+    <p style="margin:6px 0 0;font-size:13px;color:#5a6170">数字を押しても閉じません（拍を足してから「決定」）。短くすると、なくなる小節のQも消えます（「元に戻す」で戻せます）。</p>
     <div class="acts"><button class="btn" id="nbNo">やめる</button><button class="btn" id="nbEnd">${row.end?'ENDを外す':'END（この段で曲が終わる）'}</button><button class="btn main" id="nbOk">決定</button></div>`,
   el=>{
     const inp=el.querySelector('#nbIn');
@@ -1513,9 +1674,17 @@ function openBars(row){
       if(barsShape(next)===barsShape(row)) return;
       pushUndo(); row.bars=next.bars; row.cues=next.cues; if(next.marks) row.marks=next.marks; saveSong(); renderRows();
     };
-    el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>apply(b.dataset.n));
-    el.querySelector('[data-beat]').onclick=()=>{ inp.value+='/'; };
-    el.querySelector('[data-clear]').onclick=()=>{ inp.value=''; };
+    /* 数字は入力欄に入れるだけで、窓は閉じない（5 と 2拍 のように続けて決められる）。「決定」で反映 */
+    const preview=()=>{
+      const r=parseAdd(String(inp.value).replace(/／/g,'/')), p=el.querySelector('#nbPrev');
+      p.textContent=r&&r.full<=64 ? '→ '+(r.full?r.full+'小節':'')+(r.beats.length?(r.full?'と':'')+r.beats.map(n=>n+'拍').join('＋'):'') : (inp.value.trim()?'形が違います（例：5// は5小節と2拍）':'');
+      el.querySelectorAll('[data-n]').forEach(b=>b.classList.toggle('on',!!r && r.full===+b.dataset.n));
+    };
+    inp.addEventListener('input',preview);
+    el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{ inp.value=b.dataset.n+inp.value.replace(/^[\s\d.]*/,''); inp.style.borderColor=''; preview(); });
+    el.querySelector('[data-beat]').onclick=()=>{ inp.value+='/'; preview(); };
+    el.querySelector('[data-clear]').onclick=()=>{ inp.value=''; preview(); };
+    preview();
     el.querySelector('#nbNo').onclick=()=>closeSheet(false);
     el.querySelector('#nbOk').onclick=()=>apply(inp.value);
     el.querySelector('#nbEnd').onclick=()=>{
@@ -1586,7 +1755,7 @@ function confirmSheet(msg,label,yes){
 });
 $('tabs').addEventListener('click',e=>{
   const b=e.target.closest('[data-song]'); if(!b) return;
-  if(b.dataset.song==='show'){ openShows(); return; }
+  if(b.dataset.song==='show'){ openSongList(); return; }
   if(b.dataset.song==='+'){ if(locked) return; const s=newSong(); s.show=showOf(song()); songs.push(s); currentId=s.id; touch('song',s.id); touch('meta','x'); renderAll(); return; }
   if(b.dataset.song===currentId){ openSongMenu(); return; }
   currentId=b.dataset.song; saveLocal(); renderAll();
@@ -1594,6 +1763,111 @@ $('tabs').addEventListener('click',e=>{
 function goShow(n){
   const list=showSongs(n); if(!list.length) return;
   currentId=(list.find(s=>s.id===lastInShow[n])||list[0]).id; saveLocal(); closeSheet(false); renderAll();
+}
+/* ───────── 曲一覧（GoodNotes のように、並べてチェックして、コピー・貼り付け・移動・複製・削除・並べ替え） ───────── */
+let songClip=[];  /* コピーした曲の写し。公演を切り替えてから貼り付けられる */
+const snapOf=s=>({song:clone(s),strokes:clone(inkOf(s.id).strokes)});
+function insertCopy(snap,show,idx,sameShowSuffix){
+  const c=clone(snap.song); c.id=uid(); c.show=show; const map={};
+  c.rows.forEach(r=>{ const o=r.id; r.id=uid(); map[o]=r.id; });
+  if(sameShowSuffix && (c.title||c.mNo) && showSongs(show).some(x=>x.mNo===c.mNo && x.title===c.title)) c.title=(c.title||'')+' のコピー';
+  songs.splice(idx,0,c); ink[c.id]={strokes:snap.strokes.map(k=>({...k,r:map[k.r]||k.r})),v:2};
+  touch('song',c.id); touch('ink',c.id); return c;
+}
+function openSongList(view){
+  let showName=view!==undefined ? view : showOf(song()); if(!showSongs(showName).length) showName=showOf(song());
+  const checked=new Set(); let msg='';
+  const qOf=s=>s.rows.reduce((n,r)=>n+r.cues.length,0);
+  openSheet(`<h3>曲一覧</h3><div class="chips" id="slShows"></div><div id="slList"></div><p id="slMsg" style="min-height:1.5em;margin:6px 0;font-weight:700"></p><div class="acts" id="slActs" style="flex-wrap:wrap;gap:8px"></div>`,
+  el=>{
+    $('sheet').classList.add('wide');
+    const sel=()=>showSongs(showName).filter(x=>checked.has(x.id));
+    const draw=()=>{
+      const list=showSongs(showName);
+      el.querySelector('#slShows').innerHTML=showNames().map((n,i)=>`<button class="chip${n===showName?' on':''}" data-v="${i}">📁 ${esc(showLabel(n))}（${showSongs(n).length}）</button>`).join('')+`<button class="chip" data-mng>公演の管理…</button>`;
+      el.querySelector('#slList').innerHTML=list.map(x=>`<div class="slrow" style="display:flex;align-items:center;gap:8px;margin:4px 0;${x.id===currentId?'background:#e8f6ff;border-radius:12px;':''}">
+        <label style="display:flex;align-items:center;justify-content:center;width:56px;height:52px;flex:none"><input type="checkbox" data-id="${x.id}" ${checked.has(x.id)?'checked':''} style="width:28px;height:28px"></label>
+        <button class="btn sltitle" data-open="${x.id}" style="flex:1;text-align:left;min-height:52px">${tabLabel(x)} <span style="font-size:12px;color:#7b818c">　${qOf(x)}Q</span></button></div>`).join('');
+      const n=checked.size, ed=!locked;
+      const b=(id,t,on,cls='')=>`<button class="btn${cls}" id="${id}"${on?'':' disabled style="opacity:.4"'}>${t}</button>`;
+      el.querySelector('#slActs').innerHTML=
+        b('slAll',n===list.length?'選択を外す':'全部選ぶ',true)+b('slPdf',`PDF${n?`（${n}曲）`:''}`,n>0)+b('slCopy',`コピー${n?`（${n}）`:''}`,n>0)+(ed?b('slPaste',`貼り付け${songClip.length?`（${songClip.length}曲）`:''}`,songClip.length>0)
+        +b('slDup','複製',n>0)+b('slMove','別の公演へ移す…',n>0)+b('slUp','↑',n>0)+b('slDown','↓',n>0)+b('slDel','削除',n>0,' warn'):'')
+        +`<button class="btn" id="slClose" style="margin-left:auto">閉じる</button>`;
+      el.querySelector('#slMsg').textContent=msg; bind();
+    };
+    const again=()=>{ renderAll(); draw(); };
+    function bind(){
+      el.querySelectorAll('#slShows [data-v]').forEach(b=>b.onclick=()=>{ showName=showNames()[+b.dataset.v]; checked.clear(); msg=''; draw(); });
+      el.querySelector('[data-mng]').onclick=()=>openShows();
+      el.querySelectorAll('[data-id]').forEach(c=>c.onchange=()=>{ c.checked?checked.add(c.dataset.id):checked.delete(c.dataset.id); msg=''; draw(); });
+      el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{ currentId=b.dataset.open; saveLocal(); closeSheet(false); renderAll(); });
+      el.querySelector('#slClose').onclick=()=>closeSheet(false);
+      el.querySelector('#slAll').onclick=()=>{ const l=showSongs(showName); if(checked.size===l.length) checked.clear(); else l.forEach(x=>checked.add(x.id)); msg=''; draw(); };
+      el.querySelector('#slPdf').onclick=()=>{
+        const list=sel(), done=r=>{ msg=r==='ok'?'PDFを保存しました。':r==='cancel'?'保存をやめました。':'この環境ではPDFを保存できませんでした。'; draw(); };
+        const one=async()=>{
+          let bytes; try{ bytes=makePdf(list.flatMap(x=>pdfPages(x))); }catch(e){ return done('fail'); }
+          const nm=cleanName(list.length===1?songName(list[0]):showLabel(showName)+'_'+list.length+'曲')||'箱譜';
+          done(await saveFile(nm+'.pdf',bytes,'application/pdf'));
+        };
+        if(list.length===1) return one();
+        const many=async()=>{
+          const used=new Set(), files=[];
+          try{ list.forEach((x,i)=>{ let nm=cleanName(songName(x))||('箱譜'+(i+1)); while(used.has(nm)) nm+='_'+(i+1); used.add(nm); files.push({name:nm+'.pdf',bytes:makePdf(pdfPages(x))}); }); }catch(e){ return done('fail'); }
+          done(await saveFiles(files,'application/pdf'));
+        };
+        openSheet(`<h3>${list.length}曲をPDFにします</h3><div class="acts" style="flex-direction:column;align-items:stretch">
+          <button class="btn main" id="pdOne">1つのPDFにまとめる</button><button class="btn" id="pdMany">曲ごとに別々のPDFにする</button><button class="btn" id="pdNo">やめる</button></div>`,
+        e2=>{
+          e2.querySelector('#pdOne').onclick=()=>{ closeSheet(false); one(); openSongList(showName); };
+          e2.querySelector('#pdMany').onclick=()=>{ closeSheet(false); many(); openSongList(showName); };
+          e2.querySelector('#pdNo').onclick=()=>{ closeSheet(false); openSongList(showName); };
+        });
+      };
+      el.querySelector('#slCopy').onclick=()=>{ songClip=sel().map(snapOf); msg=`${songClip.length}曲をコピーしました。公演を切り替えて「貼り付け」できます。`; draw(); };
+      if(locked) return;
+      el.querySelector('#slPaste').onclick=()=>{
+        snapshot('曲の貼り付けの前');
+        const same=showSongs(showName), at=same.length?songs.indexOf(same[same.length-1])+1:songs.length;
+        checked.clear(); songClip.forEach((sn,i)=>{ const c=insertCopy(sn,showName,at+i,true); checked.add(c.id); });
+        touch('meta','x'); msg=`${songClip.length}曲を貼り付けました。`; again();
+      };
+      el.querySelector('#slDup').onclick=()=>{
+        snapshot('曲の複製の前'); const made=[];
+        sel().forEach(x=>{ made.push(insertCopy(snapOf(x),showName,songs.indexOf(x)+1,true)); });
+        checked.clear(); made.forEach(c=>checked.add(c.id)); touch('meta','x'); msg=`${made.length}曲を複製しました。`; again();
+      };
+      el.querySelector('#slMove').onclick=()=>{
+        const list=sel(), names=showNames().filter(n=>n!==showName);
+        const go=name=>{ snapshot('曲の移動の前'); list.forEach(x=>{ x.show=name; touch('song',x.id); }); touch('meta','x'); closeSheet(false); renderAll(); openSongList(name); };
+        openSheet(`<h3>${list.length}曲の移し先</h3><div class="acts showlist" style="flex-direction:column;align-items:stretch">
+          ${names.map((n,i)=>`<button class="btn" data-to="${i}">${esc(showLabel(n))}</button>`).join('')}<button class="btn" id="mvNew">＋ 新しい公演へ</button><button class="btn" id="mvNo">やめる</button></div>`,
+        e2=>{
+          e2.querySelectorAll('[data-to]').forEach(b=>b.onclick=()=>go(names[+b.dataset.to]));
+          e2.querySelector('#mvNew').onclick=()=>askShowName('新しい公演へ移す','',go);
+          e2.querySelector('#mvNo').onclick=()=>{ closeSheet(false); openSongList(showName); };
+        });
+      };
+      const shift=dir=>{
+        const same=showSongs(showName), pos=same.map(x=>songs.indexOf(x)), order=same.slice();
+        const idx=[...order.keys()]; if(dir>0) idx.reverse();
+        for(const k of idx){ const t=k+dir; if(checked.has(order[k].id) && t>=0 && t<order.length && !checked.has(order[t].id)){ [order[k],order[t]]=[order[t],order[k]]; } }
+        pos.forEach((p,k)=>{ songs[p]=order[k]; }); touch('meta','x'); draw();
+      };
+      el.querySelector('#slUp').onclick=()=>shift(-1);
+      el.querySelector('#slDown').onclick=()=>shift(1);
+      el.querySelector('#slDel').onclick=()=>{
+        const list=sel(); if(list.length>=songs.length){ msg='曲をすべて消すことはできません。'; draw(); return; }
+        confirmSheet(`${list.length}曲を削除します。元に戻せません。`,'削除',()=>{
+          list.forEach(x=>{ songs.splice(songs.indexOf(x),1); delete ink[x.id]; touch('del',x.id); undoStack=undoStack.filter(u=>u.id!==x.id); });
+          if(!songs.some(x=>x.id===currentId)) currentId=(showSongs(showName)[0]||songs[0]).id;
+          touch('meta','x'); renderAll(); openSongList(showSongs(showName).length?showName:showOf(song()));
+        });
+      };
+    }
+    draw();
+  });
 }
 function openShows(){
   const cur=showOf(song());
@@ -1698,9 +1972,30 @@ sc.addEventListener('focusout',e=>{
   setTimeout(()=>{ if(!gesture && !document.activeElement?.matches('input[data-sec]')) renderRows(); },250);
 });
 /* 消しゴムは1回使ったら直前のツールに戻る。直後の click が戻った先のモードで動かないよう少し待つ */
-function textAfterErase(){ setTimeout(()=>{ if(mode==='erase') setMode('text'); },60); }
-function backFromErase(){ setTimeout(()=>{ if(mode==='erase') setMode(prevMode); },60); }
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode==='erase' && mode==='erase' ? prevMode : b.dataset.mode));
+function textAfterErase(){ if(eraseStay) return; setTimeout(()=>{ if(mode==='erase') setMode('text'); },60); }
+function backFromErase(){ if(eraseStay) return; setTimeout(()=>{ if(mode==='erase') setMode(prevMode); },60); }
+/* 消しゴムを長押しすると、離したあとのモード（元のツールに戻る／消しゴムのまま）を選べる。端末に覚える */
+let lpTimer=0, lpFired=false;
+const eraseBtn=document.querySelector('[data-mode=erase]');
+eraseBtn.addEventListener('pointerdown',()=>{ lpFired=false; clearTimeout(lpTimer); lpTimer=setTimeout(()=>{ lpFired=true; openEraseMode(); },550); });
+['pointerup','pointerleave','pointercancel'].forEach(t=>eraseBtn.addEventListener(t,()=>clearTimeout(lpTimer)));
+eraseBtn.addEventListener('contextmenu',e=>e.preventDefault());
+function openEraseMode(){
+  const opt=(stay,t,d)=>`<button class="btn" data-stay="${stay?1:0}" style="display:block;width:100%;text-align:left;margin:8px 0;padding:10px 18px;min-height:64px${eraseStay===stay?';outline:3px solid var(--accent,#111)':''}"><b>${eraseStay===stay?'✔ ':''}${t}</b><br><span style="font-size:13px;font-weight:400">${d}</span></button>`;
+  openSheet(`<h3>消しゴムのモード</h3>${opt(false,'離したら元のツールに戻る','1回消したら、さっきまでのツール（ペンなど）に戻ります。')}${opt(true,'戻らない（消しゴムのまま）','続けて消せます。もう一度「消しゴム」を押すと元のツールに戻ります。')}
+    <div class="acts"><button class="btn" id="emNo">閉じる</button></div>`,
+  el=>{
+    el.querySelectorAll('[data-stay]').forEach(b=>b.onclick=()=>{
+      eraseStay=b.dataset.stay==='1'; try{ localStorage.setItem(ERASE_KEY,eraseStay?'1':'0'); }catch(e){}
+      closeSheet(false); renderMode();
+    });
+    el.querySelector('#emNo').onclick=()=>closeSheet(false);
+  });
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+  if(b.dataset.mode==='erase' && lpFired){ lpFired=false; return; }  /* 長押しで窓を出したときは、モードを切り替えない */
+  setMode(b.dataset.mode==='erase' && mode==='erase' ? prevMode : b.dataset.mode);
+});
 document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ penColor=b.dataset.color; if(mode!=='pen') mode='pen'; renderMode(); });
 $('scratchBtn').onclick=()=>{ scratchErase=!scratchErase; try{ localStorage.setItem(SCRATCH_KEY,scratchErase?'1':'0'); }catch(e){} renderMode(); };
 $('fingerBtn').onclick=()=>{ fingerDraw=!fingerDraw; try{ localStorage.setItem(FINGER_KEY,fingerDraw?'1':''); }catch(e){} renderMode(); };
@@ -2128,6 +2423,17 @@ async function saveFile(name,data,type){
     return 'ok';
   }catch(e){ return e?.name==='AbortError'?'cancel':'fail'; }
 }
+/* 複数のファイル：iPadは共有画面に全部まとめて渡す。それ以外は1つずつ保存 */
+async function saveFiles(files,type){
+  if(navigator.maxTouchPoints>1){
+    try{
+      const fs=files.map(f=>new File([f.bytes],f.name,{type}));
+      if(navigator.canShare?.({files:fs})){ await navigator.share({files:fs}); return 'ok'; }
+    }catch(e){ if(e?.name==='AbortError') return 'cancel'; }
+  }
+  for(const f of files){ const r=await saveFile(f.name,f.bytes,type); if(r!=='ok') return r; await new Promise(r=>setTimeout(r,400)); }
+  return 'ok';
+}
 const WHERE=()=>window.claude
   ? '保存先：共有画面が出たら、AirDropや「ファイルに保存」（Dropbox）を選べます。出ずにダウンロードに入るときは、Claudeのアプリで開くと共有画面が出ます。'
   : '保存先：iPadでは共有画面が出るので、「ファイルに保存」からDropboxなどを選べます。';
@@ -2173,6 +2479,16 @@ function openSave(pdfOnly){
   });
 }
 $('menuBtn').onclick=()=>openSave(false);
+/* PDF・MA2・SAVE・読込は「ファイル」にまとめて隠す（どのモードでも出ている） */
+$('fileBtn').onclick=()=>{
+  const it=(id,t,d)=>`<button class="btn" data-go="${id}" style="display:block;width:100%;text-align:left;margin:8px 0;padding:10px 18px;min-height:60px"><b>${t}</b><br><span style="font-size:13px;font-weight:400">${d}</span></button>`;
+  openSheet(`<h3>ファイル</h3>${it('pdfBtn','PDF','箱譜をPDFにして保存します。')}${it('maBtn','MA2','卓へ送る一覧を作ります（Macで使います）。')}${it('menuBtn','SAVE・読込','曲の保存・読み込み、前の状態の呼び出しです。')}
+    <div class="acts"><button class="btn" id="flNo">閉じる</button></div>`,
+  el=>{
+    el.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{ const id=b.dataset.go; closeSheet(false); setTimeout(()=>$(id).click(),30); });
+    el.querySelector('#flNo').onclick=()=>closeSheet(false);
+  });
+};
 $('pdfBtn').onclick=()=>openSave(true);
 $('fileIn').addEventListener('change',e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f) return;
@@ -2221,6 +2537,7 @@ function migrateOld(o){
 /* ───────── 起動 ───────── */
 try{ fingerDraw=localStorage.getItem(FINGER_KEY)==='1'; }catch(e){}
 try{ scratchErase=localStorage.getItem(SCRATCH_KEY)!=='0'; }catch(e){}
+try{ eraseStay=localStorage.getItem(ERASE_KEY)==='1'; }catch(e){}
 try{ locked=localStorage.getItem(LOCK_KEY)==='1'; if(locked) mode=prevMode='pen'; }catch(e){}
 loadLocal().then(()=>{
   renderAll();
