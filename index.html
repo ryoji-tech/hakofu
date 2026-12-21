@@ -942,6 +942,14 @@ function undo(){
 const sc=$('score');
 function ptc(x,y){ const r=sc.getBoundingClientRect(); return {x:(x-r.left)/zoom-sc.clientLeft, y:(y-r.top)/zoom-sc.clientTop}; }
 function pt(e){ return ptc(e.clientX,e.clientY); }
+/* 1回の移動にまとめられた細かい点。新しいiPadOSで座標がずれて届くと線の形がこわれる（斜線の判定に失敗する）ので、
+   本体の点から大きく離れた点がまじるときは、本体の点だけを使う */
+function samples(e){
+  const c=e.getCoalescedEvents?e.getCoalescedEvents():[];
+  const ok=c.length && c.every(v=>Math.hypot(v.clientX-e.clientX,v.clientY-e.clientY)<160)
+    && Math.hypot(c[c.length-1].clientX-e.clientX,c[c.length-1].clientY-e.clientY)<12;
+  return ok?c:[e];
+}
 function rowElAtY(y){ for(const el of document.querySelectorAll('.row')){ if(y>=el.offsetTop && y<el.offsetTop+el.offsetHeight) return el; } return null; }
 function rowOf(el){ return song().rows.find(r=>r.id===el.dataset.row); }
 function barAt(row,x){ const {g}=geom(song(),row); const lx=x-LEFT; return g.find(it=>lx>=it.x && lx<it.x+it.w)||null; }
@@ -959,7 +967,6 @@ let gesture=null, lastPT='mouse';
 /* touchmove も止める：iPadは touchstart だけだと、ペンの線が途中で打ち切られることがある */
 ['touchstart','touchmove'].forEach(type=>sc.addEventListener(type,e=>{
   if(mode==='q'){
-    if(!scratchErase) return;
     if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
   }else if(mode==='mark'){
     if(type==='touchstart' && e.target.closest?.('button,input')) return;
@@ -1005,11 +1012,11 @@ sc.addEventListener('pointermove',e=>{
   if(!gesture || e.pointerId!==gesture.pid) return;
   const G=gesture;
   if(G.path){
-    const evs=e.getCoalescedEvents?e.getCoalescedEvents():[]; if(!evs.length) evs.push(e);
+    const evs=samples(e);
     for(const ev of evs){ const p=pt(ev); G.path.push(p.x,p.y); }
   }
   if(G.type==='pen'){
-    const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e]; if(!evs.length) evs.push(e);
+    const evs=samples(e);
     for(const ev of evs){
       const p=pt(ev); if(Math.hypot(p.x-G.lx,p.y-G.ly)<Math.max(0.3,0.7/zoom)) continue;
       G.p.push(r1(p.x),r1(p.y-G.top)); G.lx=p.x; G.ly=p.y;
@@ -1327,7 +1334,7 @@ function eraseSeg(a,b){
 }
 /* 動いた間の細かい点もすべて通す（速く動かしても、曲がった線の途中を飛ばさない） */
 function eraseMove(G,e){
-  const evs=e.getCoalescedEvents?e.getCoalescedEvents():[]; if(!evs.length) evs.push(e);
+  const evs=samples(e);
   for(const ev of evs){ const b={x:ev.clientX,y:ev.clientY}; eraseSeg({x:G.cx,y:G.cy},b); G.cx=b.x; G.cy=b.y; }
 }
 
@@ -1363,7 +1370,7 @@ memoCanvases.forEach(c=>{
     if(G.erase){ eraseMove(G,e); }
     else{
       let added=false;
-      const evs=e.getCoalescedEvents?e.getCoalescedEvents():[]; if(!evs.length) evs.push(e);
+      const evs=samples(e);
       for(const ev of evs){
         const q=at(ev), l=G.p.length; if(Math.hypot(q.x-G.p[l-2],q.y-G.p[l-1])<0.7) continue;
         G.p.push(r1(q.x),r1(q.y)); added=true;
