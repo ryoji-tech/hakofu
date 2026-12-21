@@ -542,22 +542,41 @@ const HINTS={
   pen:'箱譜と上の欄に、手書きのまま書けます。小節の終わりの点線からペンで右へ引っ張ると、小節が増えます。小節の上に斜線を1本引くと、その小節を消せます。細い斜線なら、その拍だけ消せます（「元に戻す」で戻せます）。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
   erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
 };
-let markSel='v', markOwn='';  /* 今置く印と、自分で入力した印 */
+let markSel='v';  /* 今置く印 */
+/* 自分で入力した印は端末に覚えて、どんどん増やせる（消すのは「他…」の中から） */
+const MYMARK_KEY='hakofu-mymarks';
+let myMarks=(()=>{ try{ const v=JSON.parse(localStorage.getItem(MYMARK_KEY)||'[]'); return Array.isArray(v)?v.filter(t=>typeof t==='string'&&t):[]; }catch(e){ return []; } })();
+const allMarks=()=>[...MARKS,...myMarks.filter(t=>!MARKS.includes(t))];
+const saveMyMarks=()=>{ try{ localStorage.setItem(MYMARK_KEY,JSON.stringify(myMarks)); }catch(e){} };
 function renderMarkOpts(){
-  const list=markOwn && !MARKS.includes(markOwn) ? [...MARKS,markOwn] : MARKS;
-  $('markOpts').innerHTML=list.map(t=>`<button class="tb${t===markSel?' on':''}" data-mk="${esc(t)}">${esc(t)}</button>`).join('')+'<button class="tb" data-mk-own>他…</button>';
+  $('markOpts').innerHTML=allMarks().map(t=>`<button class="tb${t===markSel?' on':''}" data-mk="${esc(t)}">${esc(t)}</button>`).join('')+'<button class="tb" data-mk-own>他…</button>';
 }
 $('markOpts').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return;
   if(b.dataset.mk!==undefined){ markSel=b.dataset.mk; renderMarkOpts(); return; }
-  openSheet(`<h3>印を入力</h3><div class="fld">8文字まで<input type="text" id="mkIn" value="${esc(markOwn)}" maxlength="8" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
-    <div class="acts"><button class="btn" id="mkNo">やめる</button><button class="btn main" id="mkOk">決定</button></div>`,
+  openSheet(`<h3>印を入力</h3><div class="fld">8文字まで<input type="text" id="mkIn" maxlength="8" autocomplete="off" autocorrect="off" autocapitalize="off"></div>
+    <div class="fld" id="mkHead">足した印（押すと一覧から消えます。置いてある印は残ります）</div><div class="chips" id="mkMine"></div>
+    <div class="acts"><button class="btn" id="mkNo">やめる</button><button class="btn main" id="mkOk">追加</button></div>`,
   el=>{
-    const inp=el.querySelector('#mkIn');
-    const ok=()=>{ const v=inp.value.replace(/["\s]+/g,' ').trim(); if(v){ markOwn=v; markSel=v; } closeSheet(false); renderMarkOpts(); };
+    const inp=el.querySelector('#mkIn'), box=el.querySelector('#mkMine');
+    const list=()=>{
+      el.querySelector('#mkHead').hidden=!myMarks.length;
+      box.innerHTML=myMarks.map((t,i)=>`<button class="chip" data-del="${i}">${esc(t)} ×</button>`).join('');
+    };
+    box.addEventListener('click',ev=>{
+      const d=ev.target.closest('[data-del]'); if(!d) return;
+      const [gone]=myMarks.splice(+d.dataset.del,1); if(markSel===gone) markSel=MARKS[0];
+      saveMyMarks(); list(); renderMarkOpts();
+    });
+    const ok=()=>{
+      const v=inp.value.replace(/["\s]+/g,' ').trim();
+      if(v){ if(!allMarks().includes(v)){ myMarks.push(v); saveMyMarks(); } markSel=v; }
+      closeSheet(false); renderMarkOpts();
+    };
     el.querySelector('#mkNo').onclick=()=>closeSheet(false);
     el.querySelector('#mkOk').onclick=ok;
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter') ok(); });
+    list();
   });
 });
 /* タップした拍に印を置く。同じ印があれば消し、違う印なら置き換える */
@@ -1703,7 +1722,7 @@ function openCue(cueId){
     <div class="chips cqc">${CUE_COLORS.map(v=>`<button class="cdot" data-cc="${v}" style="background:${v}" aria-label="色"></button>`).join('')}
       <label class="swc"><input type="color" id="cqColor" value="${esc(cueColor(s,c)||CUE_BLUE)}" aria-label="色を選ぶ"></label>
       <button class="chip" data-ccall>この曲の全部のQに</button></div>
-    <div class="chips">${MARKS.map(m=>`<button class="chip" data-mark="${esc(m)}">${esc(m)}</button>`).join('')}
+    <div class="chips">${allMarks().map(m=>`<button class="chip" data-mark="${esc(m)}">${esc(m)}</button>`).join('')}
       <button class="chip" data-sp>␣␣</button><button class="chip" data-bs>⌫</button><button class="chip" data-def>初期値に戻す</button></div>
     <div class="acts"><button class="btn warn" id="cqDel">このQを消す</button><button class="btn main" id="cqOk">完了</button></div>`,
   el=>{
