@@ -28,6 +28,8 @@ input{font:inherit;font-size:16px}
 .bar{position:sticky;top:0;z-index:20;background:#1b1e24;color:#fff;display:flex;flex-direction:column;gap:6px;padding:8px max(2vw,10px)}
 .bar .line{display:flex;gap:8px;align-items:center;height:50px;overflow-x:auto;overflow-y:hidden}
 .bar .line>*{flex:none}
+.bar .line.marking{height:auto;min-height:50px;overflow:visible}
+.bar .line.marking>#markOpts{flex:0 1 auto;min-width:0;border-radius:22px}
 .bar .end{margin-left:auto}
 /* ロック中：手書きの書き消しだけ。段・Q・セクション名・曲の編集はできない */
 #lockBtn.on{background:#ffd54a;color:#111;font-weight:700}
@@ -117,6 +119,8 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 /* 2本指はこのツール側でズームするので、ブラウザの拡大は使わない */
 .wrap{touch-action:pan-x pan-y}
 .score.m-q{touch-action:pan-x pan-y}
+.row.stretching{background:rgba(21,101,192,.12)}
+.row.stretching .nbars{background:#1565c0;border-color:#1565c0;color:#fff}
 .score.m-pen,.score.m-erase{touch-action:pan-x pan-y}
 /* ペン・消しゴム中は、指や手のひらが触れても画面が動かないようにする（移動とズームは2本指） */
 .wrap.drawing{touch-action:none}
@@ -143,7 +147,7 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .mark{position:absolute;top:50px;transform:translateX(-50%);font-size:15px;font-weight:700;line-height:20px;color:#111;white-space:nowrap;pointer-events:none;z-index:2}
 .score.m-erase .mark{pointer-events:auto}
 .mark.far{color:#a0a6b0}  /* Qから遠く、ネームに入らない印 */
-#markOpts{min-width:0;flex-shrink:1;overflow-x:auto}  /* iPadの縦画面で2段目に収める。入りきらないときは横に動かす */
+#markOpts{min-width:0;flex-shrink:1;flex-wrap:wrap}  /* 印が多いので、入りきらないときは折り返して全部見せる */
 #markOpts .tb{padding:0 7px;min-width:34px;flex:0 0 auto}
 .cname{position:absolute;top:18px;font-size:12px;color:#5a6170;white-space:pre;pointer-events:none;max-width:120px;overflow:hidden;text-overflow:ellipsis}
 .plus{position:absolute;top:28px;width:40px;height:40px;border:1px dashed #9aa1ad;border-radius:10px;background:#fff;font-size:20px;color:#555;cursor:pointer}
@@ -275,7 +279,7 @@ const SECTIONS = [
   ['D',"D'","D''",'Theme','UP'],
   ['inter','bridge','break','RAP','EDM','outro','Ending','キメ'],
 ];
-const MARKS = ['v','W','WW','.','o','@--','BRE'];
+const MARKS = ['v','W','WW','.','o','@--','BRE','UP','STOP','DA—N','SHU—','KIME'];
 const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
@@ -565,6 +569,7 @@ function renderMode(){
   $('scratchBtn').classList.toggle('on',scratchErase);
   $('hint').textContent=HINTS[mode];
   $('markOpts').style.display=mode==='mark'?'flex':'none';
+  $('markOpts').parentElement.classList.toggle('marking',mode==='mark');
   if(mode==='mark') renderMarkOpts();
   const drawing=mode==='pen'||mode==='erase';
   const a=document.activeElement; if(drawing && a && a.closest?.('#head')) a.blur();
@@ -983,7 +988,77 @@ sc.addEventListener('pointerup',e=>{
   if(Date.now()-T.t<500 && Math.hypot(e.clientX-T.x,e.clientY-T.y)<8) doAct(T.b);
 });
 sc.addEventListener('pointercancel',()=>{ penTap=null; });
+/* 段の終わりを長押し → そのまま左右に引く：右で拍が増え、左へ戻すと減る。
+   線の形は見ないで左右の位置だけを使うので、ペンの種類や引き方の癖に左右されない */
+let barHold=null;
+const HOLD_MS=350;
+function cancelHold(){ if(barHold){ clearTimeout(barHold.timer); barHold=null; } }
+function armHold(e){
+  cancelHold();
+  if(locked || (mode!=='pen' && mode!=='q' && mode!=='mark') || e.target.closest?.('button,input')) return;
+  const p=pt(e), el=rowElAtY(p.y); if(!el) return;
+  const row=rowOf(el); if(!row) return;
+  const {width}=geom(song(),row), x=p.x-LEFT;
+  if(x<width-20 || x>width+40 || Math.abs(p.y-el.offsetTop-LINE_Y)>24) return;
+  const H={pid:e.pointerId,sx:e.clientX,sy:e.clientY,x:e.clientX,row:row.id,pt:e.pointerType,z:el.getBoundingClientRect().width/el.offsetWidth};
+  H.timer=setTimeout(()=>startStretch(H),HOLD_MS); barHold=H;
+}
+function startStretch(H){
+  if(barHold!==H) return; barHold=null;
+  const row=song().rows.find(r=>r.id===H.row); if(!row || locked) return;
+  gesture={type:'stretch',pid:H.pid,pt:H.pt,row:H.row,sx:H.x,z:H.z,n:0,snap:JSON.stringify(row)};
+  penTap=null; clearLive();
+  try{ sc.setPointerCapture(H.pid); }catch(_){}
+  markStretch(H.row);
+}
+function markStretch(id){ document.querySelector(`.row[data-row="${id}"]`)?.classList.add('stretching'); }
+/* 段の終わりから n 拍へらす。へらした拍に置いたQ・印も消える（右へ戻せば戻る）。手書きは消さない */
+function shrinkRow(s,row,n){
+  let total=row.bars.reduce((a,b)=>a+leftBeats(s,b).length,0);
+  while(n-->0 && total>1){
+    let i=row.bars.length-1; while(i>0 && !leftBeats(s,row.bars[i]).length) i--;
+    const b=row.bars[i], vis=leftBeats(s,b), beat=vis[vis.length-1];
+    if(vis.length===1){ row.bars.splice(i); }
+    else if(b.cut?.length || b.off){ b.cut=[...(b.cut||[]),beat].sort((p,q)=>p-q); }
+    else b.beats=barBeats(s,b)-1;
+    const gone=c=>c.barId===b.id && (vis.length===1 || c.beat>=beat);
+    row.cues=row.cues.filter(c=>!gone(c)); if(row.marks) row.marks=row.marks.filter(c=>!gone(c));
+    total--;
+  }
+  keepOnBars(row,new Set(row.bars.map(b=>b.id)));
+}
+function applyStretch(G,n){
+  const s=song(), row=s.rows.find(r=>r.id===G.row); if(!row) return false;
+  Object.assign(row,JSON.parse(G.snap));
+  const bpb=s.beatsPerBar||4;
+  if(n>0) addBarsDrag({row,n:Math.min(n,Math.max(0,64-row.bars.length)*bpb),bpb});
+  else if(n<0) shrinkRow(s,row,-n);
+  return true;
+}
+function moveStretch(G,e){
+  const bpb=song().beatsPerBar||4, n=Math.round((e.clientX-G.sx)/(BAR_W/bpb*G.z));
+  if(n===G.n) return;
+  G.n=n; if(!applyStretch(G,n)) return;
+  renderRows(); markStretch(G.row);
+}
+function endStretch(G){
+  if(G.n && applyStretch(G,0)){
+    const before=song().rows.find(r=>r.id===G.row);
+    if(before){ pushUndo(); applyStretch(G,G.n); saveSong(); }
+  }
+  renderRows();
+  if(deferred){ deferred=false; renderAll(); }
+}
+/* 段を描き直すと、触り始めた部品が画面から外れて sc まで届かなくなるので、その部品にも直接つける */
+sc.addEventListener('touchstart',e=>{
+  const t=e.target, stop=ev=>{ if(gesture?.type==='stretch') ev.preventDefault(); };
+  const done=()=>{ t.removeEventListener('touchmove',stop); t.removeEventListener('touchend',done); t.removeEventListener('touchcancel',done); };
+  t.addEventListener('touchmove',stop,{passive:false}); t.addEventListener('touchend',done); t.addEventListener('touchcancel',done);
+},{passive:true});
+
 sc.addEventListener('pointerdown',e=>{
+  if(gesture?.type==='stretch') return;
+  armHold(e);
   penTap=(e.pointerType==='pen' && mode!=='erase' && mode!=='pen') ? (b=>b?{b,pid:e.pointerId,x:e.clientX,y:e.clientY,t:Date.now()}:null)(e.target.closest?.('[data-act]')) : null;
   lastPT=e.pointerType; const p=pt(e);
   if(mode==='pen'||mode==='erase'){
@@ -1010,8 +1085,10 @@ sc.addEventListener('pointerdown',e=>{
   if(gesture && e.pointerType==='pen'){ try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
 });
 sc.addEventListener('pointermove',e=>{
+  if(barHold && e.pointerId===barHold.pid){ barHold.x=e.clientX; if(Math.hypot(e.clientX-barHold.sx,e.clientY-barHold.sy)>10) cancelHold(); }
   if(!gesture || e.pointerId!==gesture.pid) return;
   const G=gesture;
+  if(G.type==='stretch'){ moveStretch(G,e); return; }
   if(G.path){
     const evs=samples(e);
     for(const ev of evs){ const p=pt(ev); G.path.push(p.x,p.y); }
@@ -1033,8 +1110,10 @@ sc.addEventListener('pointermove',e=>{
 
 });
 function endGesture(e,cancel){
+  if(barHold && e.pointerId===barHold.pid) cancelHold();
   if(!gesture || e.pointerId!==gesture.pid) return;
   const G=gesture; gesture=null; const s=song(); clearLive();
+  if(G.type==='stretch'){ endStretch(G); return; }
   if(G.path && !cancel){ const p=pt(e); G.path.push(p.x,p.y); }  /* 素早い線は、離した位置まで入れないと短すぎて斜線にならない */
   if(G.path && canScratch(G)){
     if(G.home) G.el.style.left=G.home;
@@ -2155,7 +2234,7 @@ const MA_KEYS=['1','2','3','4','5','6','7','8','9','0','/','区切り','⌫','�
 function maFileData(list){
   return JSON.stringify({format:'hakofu-ma', version:1, songs:list.map(s=>({
     mNo:s.mNo||'', title:s.title||'', seq:maSeqOf(s),
-    cues:maList(s).filter(x=>x.ok).map(x=>({q:x.q, name:x.name, info:x.info, onlyIfEmpty:x.onlyIfEmpty}))
+    cues:maList(s).filter(x=>x.ok).map(x=>({q:x.q, name:x.name.replace(/[—―–]/g,'-'),  /* 長い横線は卓で崩れないように - にする */ info:x.info, onlyIfEmpty:x.onlyIfEmpty}))
   }))},null,1);
 }
 const maSeqOk=v=>/^[1-9]\d{0,4}$/.test(v);
