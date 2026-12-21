@@ -196,6 +196,8 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .sheet input[type=text]{border:1px solid #c9cdd4;border-radius:10px;padding:10px 12px;min-height:48px;font-size:18px;color:#111}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .cqc{align-items:center}
+.secdash{align-items:center}
+.secdash>span{font-size:13px;color:#5a6170}
 .cdot{width:40px;height:40px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #c9cdd4;cursor:pointer;padding:0}
 .cdot.on{box-shadow:0 0 0 3px var(--accent,#111)}
 .cqc .swc{width:40px;height:40px}
@@ -1768,20 +1770,53 @@ function openCue(cueId){
     }
   });
 }
+const MYSEC_KEY='hakofu-mysecs';
+let mySecs=(()=>{ try{ const v=JSON.parse(localStorage.getItem(MYSEC_KEY)||'[]'); return Array.isArray(v)?v.filter(t=>typeof t==='string'&&t):[]; }catch(e){ return []; } })();
+const saveMySecs=()=>{ try{ localStorage.setItem(MYSEC_KEY,JSON.stringify(mySecs)); }catch(e){} };
+const DASH_TAIL=/['’′”″‴]+$/;  /* iPadの入力で ' が ’ などになっても外せるようにする */
+const DASHES=["'","''","'''"];
+/* 候補にある名前と、そのダッシュ違いは覚えなくてよい */
+function rememberSec(v){
+  if(!v || mySecs.includes(v)) return;
+  const preset=SECTIONS.flat();
+  const base=v.replace(DASH_TAIL,'');  /* 自分の名前のダッシュ違いも増やさない */
+  if(preset.includes(v) || preset.includes(base) || (base!==v && mySecs.includes(base))) return;
+  mySecs.push(v); saveMySecs();
+}
 function openSection(row){
   openSheet(`
     <h3>セクション名</h3>
     <div class="fld">空欄にすると、上の段の続き（↓）になります<input type="text" id="secIn" value="${esc(row.section)}" autocomplete="off"></div>
+    <div class="chips secdash"><span>ダッシュ</span>${DASHES.map(d=>`<button class="chip" data-dash="${esc(d)}">${esc(d)}</button>`).join('')}<span class="hint">先に押してから名前を選ぶ</span></div>
     ${SECTIONS.map(line=>`<div class="chips">${line.map(t=>`<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}
+    <div id="secMine"></div>
     <div class="acts"><button class="btn" id="secCont">↓ 続きにする</button><button class="btn main" id="secOk">決定</button></div>`,
   el=>{
     const inp=el.querySelector('#secIn');
-    el.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{ inp.value=b.dataset.t; closeSheet(true); });
+    let dash='', tidy=false;
+    const withDash=v=>dash?v.replace(DASH_TAIL,'')+dash:v;
+    el.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{ inp.value=withDash(b.dataset.t); closeSheet(true); });
+    el.querySelectorAll('[data-dash]').forEach(b=>b.onclick=()=>{
+      dash=dash===b.dataset.dash?'':b.dataset.dash;
+      el.querySelectorAll('[data-dash]').forEach(x=>x.classList.toggle('on',x.dataset.dash===dash));
+      const base=inp.value.trim().replace(DASH_TAIL,''); if(base) inp.value=base+dash;
+    });
+    const box=el.querySelector('#secMine');
+    const mine=()=>{
+      box.innerHTML=mySecs.length?`<div class="chips secdash"><span>自分の名前</span>${mySecs.map((t,i)=>`<button class="chip" data-m="${i}">${esc(t)}${tidy?' ×':''}</button>`).join('')}<button class="chip${tidy?' on':''}" data-tidy>${tidy?'整理を終わる':'一覧を整理'}</button></div>`:'';
+    };
+    box.addEventListener('click',ev=>{
+      const b=ev.target.closest('button'); if(!b) return;
+      if(b.dataset.tidy!==undefined){ tidy=!tidy; mine(); return; }
+      if(tidy){ mySecs.splice(+b.dataset.m,1); saveMySecs(); if(!mySecs.length) tidy=false; mine(); return; }
+      inp.value=withDash(mySecs[+b.dataset.m]); closeSheet(true);
+    });
+    mine();
     el.querySelector('#secCont').onclick=()=>{ inp.value=''; closeSheet(true); };
     el.querySelector('#secOk').onclick=()=>closeSheet(true);
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter') closeSheet(true); });
   },
-  ()=>{ const v=$('secIn').value.trim(); if(v!==row.section){ pushUndo(); row.section=v; saveSong(); renderRows(); } });
+  ()=>{ const v=$('secIn').value.trim(); if(v!==row.section){ rememberSec(v); pushUndo(); row.section=v; saveSong(); renderRows(); } });
 }
 /* iPadの手書き変換は「9」を「q」と読むことがあるので、数字の欄では9に直す */
 const fix9=v=>String(v).replace(/[qQｑＱ]/g,'9');
@@ -2117,6 +2152,7 @@ sc.addEventListener('keydown',e=>{ if(e.key==='Enter' && e.target.matches('input
 /* 欄から抜けたら、Qのネームや「↓」を描き直す（次の欄へ移ったときは待つ） */
 sc.addEventListener('focusout',e=>{
   if(!e.target.matches('input[data-sec]')) return;
+  if(!e.target.dataset.fresh) rememberSec(e.target.value.trim());  /* 書き換えたときだけ */
   setTimeout(()=>{ if(!gesture && !document.activeElement?.matches('input[data-sec]')) renderRows(); },250);
 });
 /* 消しゴムは1回使ったら直前のツールに戻る。直後の click が戻った先のモードで動かないよう少し待つ */
