@@ -41,6 +41,9 @@ input{font:inherit;font-size:16px}
 .tb:focus-visible,.btn:focus-visible{outline:3px solid #7aa2ff;outline-offset:2px}
 .sw{width:30px;height:30px;border-radius:50%;border:3px solid transparent;cursor:pointer;padding:0}
 .sw.on{border-color:#fff}
+.swc{position:relative;display:inline-block;width:30px;height:30px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:conic-gradient(#f33,#fc0,#3c3,#0cf,#33f,#f3c,#f33)}
+.swc input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;cursor:pointer}
+.bar .swc.on{border-color:var(--accent);box-shadow:0 0 0 2px #fff inset}
 .bar .status{font-size:13px;color:#aeb4bf;flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
 #hint{min-height:4.8em}
 /* 入力欄以外は文字を選べないようにする（iPadでペンを置くと近くの文字が選ばれてメニューが出るため） */
@@ -67,6 +70,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
     <button class="sw" data-color="#1f4fd8" style="background:#1f4fd8" aria-label="青"></button>
     <button class="sw" data-color="#d9381e" style="background:#d9381e" aria-label="赤"></button>
     <button class="sw" data-color="#0f8a5f" style="background:#0f8a5f" aria-label="緑"></button>
+    <label class="swc" id="penPick" title="色を選ぶ"><input type="color" id="penColorIn" value="#ff8800" aria-label="色を選ぶ"></label>
     <button class="tb" id="fingerBtn">指・社外ペン</button>
   </div>
   <div class="grp end">
@@ -191,6 +195,11 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .sheet .fld{display:flex;flex-direction:column;gap:4px;margin:10px 0;font-size:13px;color:var(--mute)}
 .sheet input[type=text]{border:1px solid #c9cdd4;border-radius:10px;padding:10px 12px;min-height:48px;font-size:18px;color:#111}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.cqc{align-items:center}
+.cdot{width:40px;height:40px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #c9cdd4;cursor:pointer;padding:0}
+.cdot.on{box-shadow:0 0 0 3px var(--accent,#111)}
+.cqc .swc{width:40px;height:40px}
+.cqc .swc.on{box-shadow:0 0 0 3px var(--accent,#111)}
 .chip{min-height:44px;min-width:52px;border:1px solid #c9cdd4;background:var(--soft);border-radius:10px;padding:0 12px;font-size:17px;cursor:pointer}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .btn{min-height:48px;border:0;border-radius:12px;padding:0 18px;font-size:16px;cursor:pointer;background:var(--soft)}
@@ -444,6 +453,8 @@ function barsSvg(s,row){
   }
   return o+'</svg>';
 }
+const CUE_BLUE='#1f4fd8', CUE_COLORS=[CUE_BLUE,'#111111','#d9381e','#0f8a5f','#e8890c','#8a3ffc','#e0399b'];
+const cueColor=(s,c)=>c.color || s.cueColor || '';
 function renderRows(){
   const s=song(); pad(s);
   const {rowInfo,cueInfo,usedMarks}=derive(s); let maxW=0;
@@ -463,7 +474,8 @@ function renderRows(){
     row.cues.forEach(c=>{
       const it=byId[c.barId]; if(!it || !it.vis.includes(c.beat)) return; const ci=cueInfo[c.id]||{};
       const x=cueX(it,c.beat);
-      h+=`<button class="cue${ci.dead?' dead':''}${String(ci.no).length>3?' long':''}" data-cue="${c.id}" style="left:${x}px">${esc(ci.no)}</button>`;
+      const cc=cueColor(s,c);
+      h+=`<button class="cue${ci.dead?' dead':''}${String(ci.no).length>3?' long':''}" data-cue="${c.id}" style="left:${x}px${cc?`;color:${esc(cc)};border-color:${esc(cc)}`:''}">${esc(ci.no)}</button>`;
       if(c.name) h+=`<span class="cname" style="left:${x+16}px">${esc(c.name)}</span>`;
     });
     (row.marks||[]).forEach(k=>{
@@ -565,6 +577,9 @@ function renderMode(){
   const sc=$('score'); sc.className='score m-'+mode+(fingerDraw?' finger':'');
   $('penOpts').style.display=(mode==='pen'||mode==='erase')?'flex':'none';
   document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b.dataset.color===penColor));
+  const custom=![...document.querySelectorAll('.sw')].some(b=>b.dataset.color===penColor);
+  $('penPick').classList.toggle('on',custom);
+  $('penPick').style.background=custom?penColor:'';
   $('fingerBtn').classList.toggle('on',fingerDraw);
   $('scratchBtn').classList.toggle('on',scratchErase);
   $('hint').textContent=HINTS[mode];
@@ -1684,11 +1699,28 @@ function openCue(cueId){
     <h3>Q ${esc(info.no)}${info.sec?`<span style="font-weight:400;color:#7b818c;font-size:15px">　${esc(info.sec)}</span>`:''}</h3>
     <div class="fld">Q番号（空欄なら自動の連番。41.1や14.5のような番号はここに）<input type="text" id="cqNo" inputmode="decimal" placeholder="${esc(c.label?'':info.no)}" value="${esc(c.label||'')}"></div>
     <div class="fld">ネーム<input type="text" id="cqName" value="${esc(info.name)}" autocomplete="off"></div>
+    <div class="fld">丸の色</div>
+    <div class="chips cqc">${CUE_COLORS.map(v=>`<button class="cdot" data-cc="${v}" style="background:${v}" aria-label="色"></button>`).join('')}
+      <label class="swc"><input type="color" id="cqColor" value="${esc(cueColor(s,c)||CUE_BLUE)}" aria-label="色を選ぶ"></label>
+      <button class="chip" data-ccall>この曲の全部のQに</button></div>
     <div class="chips">${MARKS.map(m=>`<button class="chip" data-mark="${esc(m)}">${esc(m)}</button>`).join('')}
       <button class="chip" data-sp>␣␣</button><button class="chip" data-bs>⌫</button><button class="chip" data-def>初期値に戻す</button></div>
     <div class="acts"><button class="btn warn" id="cqDel">このQを消す</button><button class="btn main" id="cqOk">完了</button></div>`,
   el=>{
     const nm=el.querySelector('#cqName');
+    const ci=el.querySelector('#cqColor'), dots=el.querySelectorAll('[data-cc]');
+    const show=v=>{ ci.value=v; dots.forEach(d=>d.classList.toggle('on',d.dataset.cc===v));
+      ci.parentElement.classList.toggle('on',!CUE_COLORS.includes(v)); ci.parentElement.style.background=CUE_COLORS.includes(v)?'':v; };
+    const choose=v=>{ ci.dataset.picked=v; show(v); };
+    show(cueColor(s,c)||CUE_BLUE);
+    dots.forEach(d=>d.onclick=()=>choose(d.dataset.cc));
+    ['input','change'].forEach(t=>ci.addEventListener(t,()=>choose(ci.value)));
+    el.querySelector('[data-ccall]').onclick=e=>{
+      const v=ci.value; pushUndo();
+      if(v===CUE_BLUE) delete s.cueColor; else s.cueColor=v;
+      s.rows.forEach(r=>r.cues.forEach(x=>delete x.color));
+      delete ci.dataset.picked; saveSong(); renderRows(); e.target.textContent='全部のQをこの色にしました';
+    };
     el.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>{ nm.value=appendMark(nm.value,b.dataset.mark); });
     el.querySelector('[data-sp]').onclick=()=>{ nm.value=nm.value.replace(/\s+$/,'')+'  '; nm.focus(); };
     el.querySelector('[data-bs]').onclick=()=>{ nm.value=nm.value.replace(/\s*\S+\s*$/,''); };
@@ -1703,6 +1735,13 @@ function openCue(cueId){
     let newName = c.name;
     if(nm.dataset.reset==='1' && nm.value===info.def) newName=undefined;
     else if(nm.value!==info.name) newName=nm.value;
+    let newColor=c.color;
+    const picked=$('cqColor').dataset.picked;
+    if(picked) newColor=picked===(s.cueColor||CUE_BLUE)?undefined:picked;
+    if(newColor!==c.color){
+      pushUndo(); if(newColor) c.color=newColor; else delete c.color;
+      saveSong(); renderRows();
+    }
     if(newLabel!==c.label || newName!==c.name){
       pushUndo(); if(newLabel) c.label=newLabel; else delete c.label;
       if(newName===undefined) delete c.name; else c.name=newName;
@@ -2087,6 +2126,7 @@ document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
   setMode(b.dataset.mode==='erase' && mode==='erase' ? prevMode : b.dataset.mode);
 });
 document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ penColor=b.dataset.color; if(mode!=='pen') mode='pen'; renderMode(); });
+['input','change'].forEach(t=>$('penColorIn').addEventListener(t,e=>{ penColor=e.target.value; if(mode!=='pen') mode='pen'; renderMode(); }));
 $('scratchBtn').onclick=()=>{ scratchErase=!scratchErase; try{ localStorage.setItem(SCRATCH_KEY,scratchErase?'1':'0'); }catch(e){} renderMode(); };
 $('fingerBtn').onclick=()=>{ fingerDraw=!fingerDraw; try{ localStorage.setItem(FINGER_KEY,fingerDraw?'1':''); }catch(e){} renderMode(); };
 $('undoBtn').onclick=undo;
@@ -2394,8 +2434,9 @@ function drawRowPdf(g,s,row,ri,info){
   row.cues.forEach(c=>{
     const it=byId[c.barId]; if(!it || !it.vis.includes(c.beat)) return; const ci=info.cueInfo[c.id]||{};
     const x=cueX(it,c.beat), cy=y-15;
-    g.beginPath(); g.arc(x,cy,14,0,Math.PI*2); g.fillStyle='#fff'; g.fill(); g.strokeStyle='#0a7cff'; g.lineWidth=1.4; g.stroke();
-    drawText(g,String(ci.no),x,cy+0.5,15,'#0a7cff','center',23);
+    const cc=cueColor(s,c)||'#0a7cff';
+    g.beginPath(); g.arc(x,cy,14,0,Math.PI*2); g.fillStyle='#fff'; g.fill(); g.strokeStyle=cc; g.lineWidth=1.4; g.stroke();
+    drawText(g,String(ci.no),x,cy+0.5,15,cc,'center',23);
     if(c.name) drawText(g,c.name,x+17,cy,12,'#333','left',120);
   });
   (row.marks||[]).forEach(k=>{
