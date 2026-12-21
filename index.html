@@ -283,11 +283,11 @@ const LOCK_KEY = 'hakofu-lock';
 const SCRATCH_KEY = 'hakofu-scratch';
 const ERASE_KEY = 'hakofu-erase-stay'; // 消しゴムを離したあと、元のツールに戻らない（端末ごとの設定）
 const FINGER_KEY = 'hakofu-finger'; // 端末ごとの設定（社外ペンは指と同じ扱いになるため覚えておく）
-/* 候補は1段ずつ。番号ごとに A, A', A'', A''' を並べる */
+/* 候補は1段ずつ。ダッシュ付きは窓のダッシュのボタンで作る */
 const SECTIONS = [
   ['intro','Min','OC'],
-  ...[1,2,3].map(n=>[`${n}A`,`${n}A'`,`${n}A''`,`${n}A'''`,`${n}B`,`${n}C`]),
-  ['D',"D'","D''",'Theme','UP'],
+  ...[1,2,3].map(n=>[`${n}A`,`${n}B`,`${n}C`]),
+  ['D','Theme','UP'],
   ['inter','bridge','break','RAP','EDM','outro','Ending','キメ'],
 ];
 const MARKS = ['v','W','WW','.','o','@--','BRE','UP','STOP','DA—N','SHU—','KIME'];
