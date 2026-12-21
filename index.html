@@ -971,7 +971,7 @@ let gesture=null, lastPT='mouse';
   }else if(mode==='mark'){
     if(type==='touchstart' && e.target.closest?.('button,input')) return;
   }else if(mode!=='pen' && mode!=='erase') return;
-  if([...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
+  if((gesture && gesture.pt==='pen') || [...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
 },{passive:false}));
 
 /* ペンのタップでボタン（セクション名・小節数など）を開く：消しゴム以外のどのモードでも。
@@ -1007,6 +1007,7 @@ sc.addEventListener('pointerdown',e=>{
   const rowEl=e.target.closest('.row'); if(!rowEl) return;
   if(mode==='mark') gesture={type:'tapm',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
   if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
+  if(gesture && e.pointerType==='pen'){ try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
 });
 sc.addEventListener('pointermove',e=>{
   if(!gesture || e.pointerId!==gesture.pid) return;
@@ -1034,6 +1035,7 @@ sc.addEventListener('pointermove',e=>{
 function endGesture(e,cancel){
   if(!gesture || e.pointerId!==gesture.pid) return;
   const G=gesture; gesture=null; const s=song(); clearLive();
+  if(G.path && !cancel){ const p=pt(e); G.path.push(p.x,p.y); }  /* 素早い線は、離した位置まで入れないと短すぎて斜線にならない */
   if(G.path && canScratch(G)){
     if(G.home) G.el.style.left=G.home;
     const shape=scratchShape(G.path,0,1), cues=shape && scratchedCues(shape);
@@ -1043,11 +1045,11 @@ function endGesture(e,cancel){
       return;
     }
   }
-  if((G.type==='tapq'||G.type==='tapm') && !cancel && G.pt!=='touch' && G.path && G.path.length>=4){
+  if((G.type==='tapq'||G.type==='tapm'||G.type==='cue') && (!cancel || (G.pt==='pen' && G.path.length>=8)) && G.pt!=='touch' && G.path && G.path.length>=4){
     /* 「Qを置く」「印」のときも、ペン（とマウス）の斜線で小節・拍を消し、小節の続きの引っ張りで増やす。指の動きはスクロール */
     const top=G.rowEl.offsetTop, sl=slashBar(s,{p:G.path.map((v,i)=>i%2?v-top:v),row:G.rowEl.dataset.row});
     if(sl){ pushUndo(); applySlash(s,sl); saveSong(); saveInk(); drawInk(); renderRows(); if(deferred){ deferred=false; renderAll(); } return; }
-    const ex=extendBars(s,{p:G.path.map((v,i)=>i%2?v-top:v),row:G.rowEl.dataset.row});
+    const ex=G.type!=='cue' && extendBars(s,{p:G.path.map((v,i)=>i%2?v-top:v),row:G.rowEl.dataset.row});
     if(ex){ pushUndo(); addBarsDrag(ex); saveSong(); renderRows(); if(deferred){ deferred=false; renderAll(); } return; }
   }
   if(G.type==='pen' && !cancel && G.btn && Date.now()-G.t<500 && G.p.length<=2 && Math.hypot(pt(e).x-G.lx,pt(e).y-G.ly)<6/zoom){
