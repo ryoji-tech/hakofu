@@ -66,6 +66,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
   </div>
   <div class="line">
   <div class="grp" id="markOpts"></div>
+  <div class="grp" id="lassoGrp"></div>
   <div class="grp" id="penOpts">
     <button class="sw" data-color="#111111" style="background:#111" aria-label="黒"></button>
     <button class="sw" data-color="#1f4fd8" style="background:#1f4fd8" aria-label="青"></button>
@@ -623,7 +624,10 @@ function renderMode(){
   $('penPick').style.background=custom?penColor:'';
   $('fingerBtn').classList.toggle('on',fingerDraw);
   $('scratchBtn').classList.toggle('on',scratchErase);
-  if(mode!=='pen' || locked) lasso=false;
+  if(!LASSO_MODES.includes(mode) || locked) lasso=false;
+  /* ボタンは1つ。ペンのときは色の並びの中、Q・印のときは別の枠に置く */
+  $(mode==='pen'?'penOpts':'lassoGrp').appendChild($('lassoBtn'));
+  $('lassoGrp').style.display=(!locked && (mode==='q'||mode==='mark'))?'flex':'none';
   $('lassoBtn').classList.toggle('on',lasso); $('lassoBtn').setAttribute('aria-pressed',lasso); $('lassoBtn').style.display=locked?'none':'';
   if(!lasso) lassoReset();
   $('hint').textContent=HINTS[mode];
@@ -1024,8 +1028,9 @@ function samples(e){
   return ok?c:[e];
 }
 function rowElAtY(y){ for(const el of document.querySelectorAll('.row')){ if(y>=el.offsetTop && y<el.offsetTop+el.offsetHeight) return el; } return null; }
-/* ───────── 囲んでコピー（ペンのモードの中） ─────────
+/* ───────── 囲んでコピー（ペン・Qを置く・印のモード） ─────────
    手書きの線と印を丸で囲んで選ぶ。コピーしたあと、貼りたい拍をタップすると、いちばん左のものがその拍に来る。Qは対象外 */
+const LASSO_MODES=['pen','q','mark'];
 let lasso=false, sel=null, clip=null;  /* sel={strokes:Set, marks:Set(id)} */
 function selBar(html,handlers){
   let b=$('selBar');
@@ -1208,19 +1213,25 @@ sc.addEventListener('touchstart',e=>{
 
 sc.addEventListener('pointerdown',e=>{
   if(gesture?.type==='stretch') return;
-  if(!(mode==='pen' && lasso)) armHold(e);
+  if(!lasso) armHold(e);
   penTap=(e.pointerType==='pen' && mode!=='erase' && mode!=='pen') ? (b=>b?{b,pid:e.pointerId,x:e.clientX,y:e.clientY,t:Date.now()}:null)(e.target.closest?.('[data-act]')) : null;
   lastPT=e.pointerType; const p=pt(e);
   if(mode==='pen'||mode==='erase'){
     if(!canDraw(e)) return;
     if(gesture && e.pointerType==='touch' && (gesture.type==='pen'||gesture.type==='erase')) return;
     e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){}
-    if(mode==='pen' && lasso){ gesture={type:'lasso',pt:e.pointerType,pid:e.pointerId,p:[p.x,p.y]}; clearLive(); return; }
+    if(lasso){ gesture={type:'lasso',pt:e.pointerType,pid:e.pointerId,p:[p.x,p.y]}; clearLive(); return; }
     if(mode==='pen'){
       const el=rowElAtY(p.y); if(!el) return;
       gesture={type:'pen',t:Date.now(),pt:e.pointerType,pid:e.pointerId,row:el.dataset.row,top:el.offsetTop,p:[r1(p.x),r1(p.y-el.offsetTop)],lx:p.x,ly:p.y,btn:e.pointerType!=='touch'?e.target.closest?.('[data-act]'):null};
       clearLive(); paintLive();
     }else{ gesture={type:'erase',t:Date.now(),pt:e.pointerType,pid:e.pointerId,did:false,cx:e.clientX,cy:e.clientY}; eraseSeg({x:e.clientX,y:e.clientY},{x:e.clientX,y:e.clientY}); }
+    return;
+  }
+  if(lasso){  /* Q・印のモード：ペンで囲む。指はこれまで通りスクロールで、指のタップは貼り付け */
+    if(e.target.closest('button:not(.cue)') || !e.target.closest('.row')) return;
+    penTap=null; gesture={type:'lasso',pt:e.pointerType,pid:e.pointerId,p:[p.x,p.y]}; clearLive();
+    if(e.pointerType!=='touch'){ e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
     return;
   }
   const cueEl=e.target.closest('.cue');
@@ -1270,6 +1281,7 @@ function endGesture(e,cancel){
   const G=gesture; gesture=null; const s=song(); clearLive();
   if(G.type==='stretch'){ endStretch(G); return; }
   if(G.type==='lasso'){
+    if(cancel && G.pt==='touch') return;  /* 指のスクロール */
     /* ほとんど動かなければタップ。それ以外は囲み */
     let far=0; for(let i=0;i<G.p.length;i+=2) far=Math.max(far,Math.hypot(G.p[i]-G.p[0],G.p[i+1]-G.p[1]));
     if(far<8/zoom){ if(cancel) return; if(sel) lassoClear(); else if(clip) lassoPaste(G.p[0],G.p[1]); }
@@ -2329,6 +2341,7 @@ function openEraseMode(){
 }
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
   if(b.dataset.mode==='erase' && lpFired){ lpFired=false; return; }  /* 長押しで窓を出したときは、モードを切り替えない */
+  if(b.dataset.mode!==mode) lasso=false;  /* モードを変えたら囲むはやめる */
   setMode(b.dataset.mode==='erase' && mode==='erase' ? prevMode : b.dataset.mode);
 });
 document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ penColor=b.dataset.color; if(mode!=='pen') mode='pen'; renderMode(); });
