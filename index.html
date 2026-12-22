@@ -350,7 +350,7 @@ function geom(s,row){
   return {g,width:x};
 }
 function rowIsBlank(s,row,inkRows){
-  return !row.end && !row.section && row.cues.length===0 && !row.marks?.length && !inkRows.has(row.id) && !row.bars.some(b=>b.note)
+  return !row.end && !row.used && !row.section && row.cues.length===0 && !row.marks?.length && !inkRows.has(row.id) && !row.bars.some(b=>b.note)
     && row.bars.length===8 && row.bars.every(b=>b.beats==null && !b.off && !b.cut?.length);
 }
 function inkRowSet(s){ return new Set(inkOf(s.id).strokes.map(k=>k.r)); }
@@ -1984,7 +1984,7 @@ function rememberSec(v){
 function openSection(row){
   openSheet(`
     <h3>セクション名</h3>
-    <div class="fld">空欄にすると、上の段の続き（↓）になります<input type="text" id="secIn" value="${esc(row.section)}" autocomplete="off"></div>
+    <div class="fld">空欄にすると、上の段の続き（↓）になります<input type="text" id="secIn" value="${esc(row.section)}" autocomplete="off" enterkeyhint="done"></div>
     <div class="chips secdash"><span>ダッシュ</span>${DASHES.map(d=>`<button class="chip" data-dash="${esc(d)}">${esc(d)}</button>`).join('')}<span class="hint">先に押してから名前を選ぶ</span></div>
     ${SECTIONS.map(line=>`<div class="chips">${line.map(t=>`<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}
     <div id="secMine"></div>
@@ -2012,7 +2012,7 @@ function openSection(row){
     mine();
     el.querySelector('#secCont').onclick=()=>{ inp.value=''; closeSheet(true); };
     el.querySelector('#secOk').onclick=()=>closeSheet(true);
-    inp.addEventListener('keydown',e=>{ if(e.key==='Enter') closeSheet(true); });
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter' || e.key==='Tab'){ e.preventDefault(); closeSheet(true); } });
   },
   ()=>{ const v=$('secIn').value.trim(); if(v!==row.section){ rememberSec(v); pushUndo(); row.section=v; saveSong(); renderRows(); } });
 }
@@ -2039,7 +2039,7 @@ function openBars(row){
   openSheet(`
     <h3>この段の小節数</h3>
     ${[0,8].map(from=>`<div class="chips">${[1,2,3,4,5,6,7,8].map(i=>`<button class="chip" data-n="${from+i}">${from+i}</button>`).join('')}</div>`).join('')}
-    <div class="fld">端数の拍があるときや17小節以上は、ここに入力（例：2// は2小節と2拍）<input type="text" id="nbIn" value="${esc(now)}" inputmode="decimal" autocomplete="off"></div>
+    <div class="fld">端数の拍があるときや17小節以上は、ここに入力（例：2// は2小節と2拍）<input type="text" id="nbIn" value="${esc(now)}" inputmode="decimal" enterkeyhint="done" autocomplete="off"></div>
     <div class="chips"><button class="chip" data-beat>／ 1拍足す</button><button class="chip" data-clear>入力を消す</button></div>
     <p id="nbPrev" style="margin:6px 0 0;font-weight:700;min-height:1.5em"></p>
     <p style="margin:6px 0 0;font-size:13px;color:#5a6170">数字を押しても閉じません（拍を足してから「決定」）。短くすると、なくなる小節のQも消えます（「元に戻す」で戻せます）。</p>
@@ -2053,21 +2053,37 @@ function openBars(row){
       if(!r || r.full>64){ inp.style.borderColor='#d9381e'; return; }
       closeSheet(false);
       const next=JSON.parse(JSON.stringify(row)); setBars(next,r.full,r.beats);
-      if(barsShape(next)===barsShape(row)) return;
-      pushUndo(); row.bars=next.bars; row.cues=next.cues; if(next.marks) row.marks=next.marks; saveSong(); renderRows();
+      const same=barsShape(next)===barsShape(row);
+      /* 8小節のままで決定しても、その段は黒くする（灰色のままにしない） */
+      if(same && row.used){ renderRows(); return; }
+      pushUndo(); if(!same){ row.bars=next.bars; row.cues=next.cues; if(next.marks) row.marks=next.marks; } row.used=true; saveSong(); renderRows();
     };
+    /* 数字を入れた時点で、後ろの段を黒くして見せる（やめたら元に戻る） */
+    const lit=on=>{
+      const all=[...document.querySelectorAll('#rows .row')], i=all.findIndex(x=>x.dataset.row===row.id);
+      all.forEach((x,k)=>{ if(k<=i){ if(on && x.classList.contains('idle')){ x.classList.remove('idle'); x.dataset.lit='1'; } else if(!on && x.dataset.lit){ x.classList.add('idle'); delete x.dataset.lit; } } });
+    };
+    let typed=false;
     /* 数字は入力欄に入れるだけで、窓は閉じない（5 と 2拍 のように続けて決められる）。「決定」で反映 */
     const preview=()=>{
       const r=parseAdd(String(inp.value).replace(/／/g,'/')), p=el.querySelector('#nbPrev');
       p.textContent=r&&r.full<=64 ? '→ '+(r.full?r.full+'小節':'')+(r.beats.length?(r.full?'と':'')+r.beats.map(n=>n+'拍').join('＋'):'') : (inp.value.trim()?'形が違います（例：5// は5小節と2拍）':'');
       el.querySelectorAll('[data-n]').forEach(b=>b.classList.toggle('on',!!r && r.full===+b.dataset.n));
+      if(typed) lit(!!r && r.full<=64);
     };
-    inp.addEventListener('input',preview);
-    el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{ inp.value=b.dataset.n+inp.value.replace(/^[\s\d.]*/,''); inp.style.borderColor=''; preview(); });
-    el.querySelector('[data-beat]').onclick=()=>{ inp.value+='/'; preview(); };
-    el.querySelector('[data-clear]').onclick=()=>{ inp.value=''; preview(); };
+    inp.addEventListener('input',()=>{ typed=true; preview(); });
+    el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{ typed=true; inp.value=b.dataset.n+inp.value.replace(/^[\s\d.]*/,''); inp.style.borderColor=''; preview(); });
+    el.querySelector('[data-beat]').onclick=()=>{ typed=true; inp.value+='/'; preview(); };
+    el.querySelector('[data-clear]').onclick=()=>{ typed=true; inp.value=''; preview(); };
     preview();
-    el.querySelector('#nbNo').onclick=()=>closeSheet(false);
+    el.querySelector('#nbNo').onclick=()=>{ lit(false); closeSheet(false); };
+    /* 窓の外を押して閉じたとき：段の形が変わらない数字なら黒いまま確定。短くする等は「決定」だけ */
+    onClose=()=>{
+      const r=typed && parseAdd(String(inp.value).replace(/／/g,'/'));
+      const next=r && r.full<=64 && JSON.parse(JSON.stringify(row));
+      if(next){ setBars(next,r.full,r.beats); if(barsShape(next)===barsShape(row) && !row.used){ pushUndo(); row.used=true; saveSong(); } }
+      renderRows();
+    };
     el.querySelectorAll('[data-ins]').forEach(b=>b.onclick=()=>{ closeSheet(false); pushUndo(); insertRow(song(),row,b.dataset.ins); saveSong(); renderRows(); });
     el.querySelector('#nbOk').onclick=()=>apply(inp.value);
     el.querySelector('#nbEnd').onclick=()=>{
@@ -2077,7 +2093,7 @@ function openBars(row){
       const on=!row.end; s.rows.forEach(x=>delete x.end); if(on) row.end=true;
       pad(s); saveSong(); renderRows();
     };
-    inp.addEventListener('keydown',e=>{ if(e.key==='Enter') apply(inp.value); });
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter' || e.key==='Tab'){ e.preventDefault(); apply(inp.value); } });
   });
 }
 function openPlus(row){
