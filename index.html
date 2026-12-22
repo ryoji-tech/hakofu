@@ -56,6 +56,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
   <div class="grp" role="group" aria-label="モード">
     <button class="tb" data-mode="q">◯ Qを置く</button>
     <button class="tb" data-mode="mark">v 印</button>
+    <button class="tb" data-mode="layout">⇔ 譜割り</button>
     <button class="tb" data-mode="pen">✎ ペン</button>
     <button class="tb" data-mode="text">あ TEXT</button>
     <button class="tb" data-mode="erase">消しゴム</button>
@@ -122,7 +123,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 .score{position:relative;background:var(--paper);border:1px solid #c9cdd4;border-radius:12px;padding:6px 0;touch-action:manipulation;-webkit-user-select:none;user-select:none}
 /* 2本指はこのツール側でズームするので、ブラウザの拡大は使わない */
 .wrap{touch-action:pan-x pan-y}
-.score.m-q{touch-action:pan-x pan-y}
+.score.m-q,.score.m-layout{touch-action:pan-x pan-y}
 .row.stretching{background:rgba(21,101,192,.12)}
 .row.stretching .nbars{background:#1565c0;border-color:#1565c0;color:#fff}
 .score.m-pen,.score.m-erase{touch-action:pan-x pan-y}
@@ -538,6 +539,7 @@ function renderTimes(){
   $('times').textContent = bpm>0 ? `1Beat ${(60/bpm).toFixed(2)}s ／ 1Bar ${(60/bpm*bpb).toFixed(2)}s ／ 8Bars ${(60/bpm*bpb*8).toFixed(2)}s` : 'BPMを入れると1拍・1小節・8小節の秒数が出ます';
 }
 const HINTS={
+  layout:'Qも印も手書きも入りません。セクション名と小節数の枠をタップして直せます。ペンで斜線を引くと小節・拍が消え、小節の終わりから右へ引っ張ると増えます。段の終わりを長押しして左右に引いても増減できます。',
   mark:'上で印を選んで、拍の位置をタップすると、段の線の下に置けます。ペンで斜線を引くと小節・拍が消え、小節の終わりの点線から右へ引っ張ると増えます。同じ印をもう一度タップすると消えます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（MA2の一覧に出ます）。薄い色の印は、Qから遠いのでネームに入りません。',
   q:'ペンで小節の上に斜線を引くと、その小節（細い斜線なら、その拍）を消せます。拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
   text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
@@ -1011,6 +1013,8 @@ let gesture=null, lastPT='mouse';
     if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
   }else if(mode==='mark'){
     if(type==='touchstart' && e.target.closest?.('button,input')) return;
+  }else if(mode==='layout'){
+    if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
   }else if(mode!=='pen' && mode!=='erase') return;
   if((gesture && gesture.pt==='pen') || [...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
 },{passive:false}));
@@ -1031,7 +1035,7 @@ const HOLD_MS=350;
 function cancelHold(){ if(barHold){ clearTimeout(barHold.timer); barHold=null; } }
 function armHold(e){
   cancelHold();
-  if(locked || (mode!=='pen' && mode!=='q' && mode!=='mark') || e.target.closest?.('button,input')) return;
+  if(locked || (mode!=='pen' && mode!=='q' && mode!=='mark' && mode!=='layout') || e.target.closest?.('button,input')) return;
   const p=pt(e), el=rowElAtY(p.y); if(!el) return;
   const row=rowOf(el); if(!row) return;
   const {width}=geom(song(),row), x=p.x-LEFT;
@@ -1114,8 +1118,9 @@ sc.addEventListener('pointerdown',e=>{
     try{ cueEl.setPointerCapture(e.pointerId); }catch(_){}
     return;
   }
-  if(e.target.closest('button')) return;
+  if(e.target.closest(mode==='layout'?'button:not(.cue)':'button')) return;
   const rowEl=e.target.closest('.row'); if(!rowEl) return;
+  if(mode==='layout') gesture={type:'tapl',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
   if(mode==='mark') gesture={type:'tapm',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
   if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
   if(gesture && e.pointerType==='pen'){ try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
@@ -1151,7 +1156,7 @@ function endGesture(e,cancel){
   const G=gesture; gesture=null; const s=song(); clearLive();
   if(G.type==='stretch'){ endStretch(G); return; }
   if(G.path && !cancel){ const p=pt(e); G.path.push(p.x,p.y); }  /* 素早い線は、離した位置まで入れないと短すぎて斜線にならない */
-  if(G.path && canScratch(G)){
+  if(G.path && G.type!=='tapl' && canScratch(G)){  /* 譜割りでは、ぐるぐる消しもしない */
     if(G.home) G.el.style.left=G.home;
     const shape=scratchShape(G.path,0,1), cues=shape && scratchedCues(shape);
     if(cues && cues.size){
@@ -1160,7 +1165,7 @@ function endGesture(e,cancel){
       return;
     }
   }
-  if((G.type==='tapq'||G.type==='tapm'||G.type==='cue') && (!cancel || (G.pt==='pen' && G.path.length>=8)) && G.pt!=='touch' && G.path && G.path.length>=4){
+  if((G.type==='tapq'||G.type==='tapm'||G.type==='tapl'||G.type==='cue') && (!cancel || (G.pt==='pen' && G.path.length>=8)) && G.pt!=='touch' && G.path && G.path.length>=4){
     /* 「Qを置く」「印」のときも、ペン（とマウス）の斜線で小節・拍を消し、小節の続きの引っ張りで増やす。指の動きはスクロール */
     const top=G.rowEl.offsetTop, st={p:G.path.map((v,i)=>i%2?v-top:v),row:G.rowEl.dataset.row};
     const ex=G.type!=='cue' && extendBars(s,st);
@@ -1974,8 +1979,8 @@ function openSongList(view){
       const n=checked.size, ed=!locked;
       const b=(id,t,on,cls='')=>`<button class="btn${cls}" id="${id}"${on?'':' disabled style="opacity:.4"'}>${t}</button>`;
       el.querySelector('#slActs').innerHTML=
-        b('slAll',n===list.length?'選択を外す':'全部選ぶ',true)+b('slPdf',`PDF${n?`（${n}曲）`:''}`,n>0)+b('slCopy',`コピー${n?`（${n}）`:''}`,n>0)+(ed?b('slPaste',`貼り付け${songClip.length?`（${songClip.length}曲）`:''}`,songClip.length>0)
-        +b('slDup','複製',n>0)+b('slMove','別の公演へ移す…',n>0)+b('slUp','↑',n>0)+b('slDown','↓',n>0)+b('slDel','削除',n>0,' warn'):'')
+        b('slAll',n===list.length?'選択を外す':'全部選ぶ',true)+b('slSend',n?`データを送る（${n}曲）`:'この公演を送る',true,' main')+b('slPdf',`PDF${n?`（${n}曲）`:''}`,n>0)+b('slCopy',`コピー${n?`（${n}）`:''}`,n>0)+(ed?b('slPaste',`貼り付け${songClip.length?`（${songClip.length}曲）`:''}`,songClip.length>0)
+        +b('slDup','複製',n>0)+b('slMove','別の公演へ移す…',n>0)+b('slUp','↑',n>0)+b('slDown','↓',n>0)+b('slDel','削除',n>0,' warn')+b('slDelShow','公演ごと削除',true,' warn'):'')
         +`<button class="btn" id="slClose" style="margin-left:auto">閉じる</button>`;
       el.querySelector('#slMsg').textContent=msg; bind();
     };
@@ -1987,6 +1992,13 @@ function openSongList(view){
       el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{ currentId=b.dataset.open; saveLocal(); closeSheet(false); renderAll(); });
       el.querySelector('#slClose').onclick=()=>closeSheet(false);
       el.querySelector('#slAll').onclick=()=>{ const l=showSongs(showName); if(checked.size===l.length) checked.clear(); else l.forEach(x=>checked.add(x.id)); msg=''; draw(); };
+      el.querySelector('#slSend').onclick=async()=>{
+        const list=checked.size?sel():showSongs(showName);
+        const nm=cleanName(list.length===1?songName(list[0]):showLabel(showName)+'_'+list.length+'曲')||'箱譜';
+        const r=await saveFile(nm+'_'+today()+'.json',songData(list),'application/json');
+        msg=r==='ok'?`${list.length}曲のデータを書き出しました。受け取るiPadは「ファイル」→「SAVE・読込」→「ファイルから読み込む」です。`:r==='cancel'?'やめました。':'この環境ではファイルにできませんでした。「ファイル」→「SAVE・読込」を使ってください。';
+        draw();
+      };
       el.querySelector('#slPdf').onclick=()=>{
         const list=sel(), done=r=>{ msg=r==='ok'?'PDFを保存しました。':r==='cancel'?'保存をやめました。':'この環境ではPDFを保存できませんでした。'; draw(); };
         const one=async()=>{
@@ -2041,16 +2053,25 @@ function openSongList(view){
       el.querySelector('#slUp').onclick=()=>shift(-1);
       el.querySelector('#slDown').onclick=()=>shift(1);
       el.querySelector('#slDel').onclick=()=>{
-        const list=sel(); if(list.length>=songs.length){ msg='曲をすべて消すことはできません。'; draw(); return; }
-        confirmSheet(`${list.length}曲を削除します。元に戻せません。`,'削除',()=>{
-          list.forEach(x=>{ songs.splice(songs.indexOf(x),1); delete ink[x.id]; touch('del',x.id); undoStack=undoStack.filter(u=>u.id!==x.id); });
-          if(!songs.some(x=>x.id===currentId)) currentId=(showSongs(showName)[0]||songs[0]).id;
-          touch('meta','x'); renderAll(); openSongList(showSongs(showName).length?showName:showOf(song()));
-        });
+        const list=sel();
+        confirmSheet(`${list.length}曲を削除します。`,'削除',()=>removeSongs(list,showName));
+      };
+      el.querySelector('#slDelShow').onclick=()=>{
+        const list=showSongs(showName);
+        confirmSheet(`公演「${showLabel(showName)}」を丸ごと削除します（${list.length}曲。手書きも消えます）。`,'公演ごと削除',()=>removeSongs(list,showName));
       };
     }
     draw();
   });
+}
+const songData=list=>JSON.stringify({format:'hakofu-ipad',version:1,songs:list,ink:Object.fromEntries(list.map(x=>[x.id,inkOf(x.id)]))});
+/* 曲を消す。全部消すときは空の曲を1つ残す。消す前の状態は「前の状態から取り戻す」に残る */
+function removeSongs(list,showName){
+  snapshot('削除の前');
+  list.forEach(x=>{ songs.splice(songs.indexOf(x),1); delete ink[x.id]; touch('del',x.id); undoStack=undoStack.filter(u=>u.id!==x.id); });
+  if(!songs.length){ const n=newSong(); songs.push(n); touch('song',n.id); }
+  if(!songs.some(x=>x.id===currentId)) currentId=(showSongs(showName)[0]||songs[0]).id;
+  touch('meta','x'); renderAll(); openSongList(showSongs(showName).length?showName:showOf(song()));
 }
 function openShows(){
   const cur=showOf(song());
@@ -2630,7 +2651,7 @@ function openSave(pdfOnly){
     <div class="acts" style="flex-direction:column;align-items:stretch">
       <button class="btn${pdfOnly?' main':''}" id="bkPdf" style="margin:0">${pdfOnly?'PDFを作って保存':'この曲をA4のPDFで保存'}</button>
       ${pdfOnly?'':`<button class="btn" id="bkOne">この曲のデータを保存（あとで読み込める）</button>
-      ${showNames().length>1||showOf(s)?`<button class="btn" id="bkShow">「${esc(showLabel(showOf(s)))}」の曲をまとめて保存</button>`:''}
+      <button class="btn" id="bkShow">「${esc(showLabel(showOf(s)))}」の曲をまとめて保存</button>
       <button class="btn" id="bkOut">全曲のデータを保存（バックアップ）</button>
       ${locked?'':'<button class="btn" id="bkIn">ファイルから読み込む（曲を追加）</button>'}
       ${locked||!idb?'':'<button class="btn" id="bkHist">前の状態から取り戻す</button>'}`}
@@ -2693,7 +2714,7 @@ $('fileIn').addEventListener('change',e=>{
     snapshot('ファイル読み込みの前');
     const onlyBlank = songs.length===1 && !songHasContent(songs[0]);
     if(onlyBlank){ touch('del',songs[0].id); songs=[]; }
-    added.forEach(s=>{ if(songs.some(x=>x.id===s.id)) s.id=uid(); songs.push(s); if(addedInk[s.id]) ink[s.id]=upInk(addedInk[s.id]); touch('song',s.id); if(ink[s.id]) touch('ink',s.id); });
+    added.forEach(s=>{ const from=s.id; if(songs.some(x=>x.id===s.id)) s.id=uid(); songs.push(s); if(addedInk[from]) ink[s.id]=upInk(addedInk[from]); touch('song',s.id); if(ink[s.id]) touch('ink',s.id); });
     touch('meta','x'); currentId=added[0].id; closeSheet(false); renderAll();
   };
   rd.readAsText(f);
