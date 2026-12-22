@@ -39,6 +39,10 @@ input{font:inherit;font-size:16px}
 .tb{min-height:44px;min-width:44px;border:0;border-radius:9px;background:transparent;color:#e8eaee;padding:0 12px;font-size:15px;cursor:pointer;white-space:nowrap}
 .tb.on{background:#fff;color:#111;font-weight:700}
 .tb:focus-visible,.btn:focus-visible{outline:3px solid #7aa2ff;outline-offset:2px}
+.penw{width:34px;height:30px;border-radius:15px;border:1px solid #c9cdd4;background:#fff;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.penw i{display:block;width:20px;border-radius:99px;background:#111}
+.wpick{display:flex;align-items:center;justify-content:flex-start;gap:14px;margin-left:0!important}
+@media (max-width:800px){#penOpts .tb{padding-left:7px;padding-right:7px}}.wpick i{display:block;width:120px;border-radius:99px;background:currentColor}
 .sw{width:30px;height:30px;border-radius:50%;border:3px solid transparent;cursor:pointer;padding:0}
 .sw.on{border-color:#fff}
 .swc{position:relative;display:inline-block;width:30px;height:30px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:conic-gradient(#f33,#fc0,#3c3,#0cf,#33f,#f3c,#f33)}
@@ -73,6 +77,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
     <button class="sw" data-color="#d9381e" style="background:#d9381e" aria-label="赤"></button>
     <button class="sw" data-color="#0f8a5f" style="background:#0f8a5f" aria-label="緑"></button>
     <label class="swc" id="penPick" title="色を選ぶ"><input type="color" id="penColorIn" value="#ff8800" aria-label="色を選ぶ"></label>
+    <button class="penw" id="penWBtn" aria-label="ペンの太さ" title="ペンの太さ"><i></i></button>
     <button class="tb" id="fingerBtn">指・社外ペン</button>
     <button class="tb" id="lassoBtn" aria-pressed="false">⭕ 囲む</button>
   </div>
@@ -311,7 +316,7 @@ function newSong(){
 }
 
 /* ───────── 状態 ───────── */
-let songs=[], ink={}, currentId=null, mode='q', prevMode='q', penColor='#111111', fingerDraw=false, locked=false, scratchErase=true, eraseStay=false;
+let songs=[], ink={}, currentId=null, mode='q', prevMode='q', penColor='#111111', penW=2.2, fingerDraw=false, locked=false, scratchErase=true, eraseStay=false;
 let undoStack=[];
 const song = () => songs.find(s=>s.id===currentId);
 const inkOf = id => (ink[id] ||= {strokes:[],v:2});
@@ -623,6 +628,7 @@ function renderMode(){
   $('penPick').classList.toggle('on',custom);
   $('penPick').style.background=custom?penColor:'';
   $('fingerBtn').classList.toggle('on',fingerDraw);
+  const dot=$('penWBtn').firstElementChild; dot.style.height=penW+'px'; dot.style.background=penColor;
   $('scratchBtn').classList.toggle('on',scratchErase);
   if(!LASSO_MODES.includes(mode) || locked) lasso=false;
   /* ボタンは1つ。ペンのときは色の並びの中、Q・印のときは別の枠に置く */
@@ -678,7 +684,7 @@ function paintLive(){
   const b=[Infinity,Infinity,-Infinity,-Infinity];
   for(let i=0;i<G.p.length;i+=2){ b[0]=Math.min(b[0],G.p[i]); b[2]=Math.max(b[2],G.p[i]); b[1]=Math.min(b[1],G.p[i+1]+G.top); b[3]=Math.max(b[3],G.p[i+1]+G.top); }
   liveBox=b;
-  paintStroke(lctx,{c:penColor,w:2.2,p:G.p},G.top);
+  paintStroke(lctx,{c:penColor,w:penW,p:G.p},G.top);
 }
 function paintLasso(p){
   clearLive();
@@ -1316,7 +1322,7 @@ function endGesture(e,cancel){
     const hits=!cancel && scratchErase ? scratchHits(G.p,G.row,rowTops()) : null;
     const ext=!cancel && !hits ? extendBars(s,G) : null;
     const slash=!cancel && !hits && !ext ? slashBar(s,G) : null;
-    if(!cancel){ pushUndo(); if(hits) applyScratch(hits); else if(slash){ applySlash(s,slash); saveSong(); } else if(ext){ addBarsDrag(ext); saveSong(); } else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:2.2,p:G.p}); saveInk(); }
+    if(!cancel){ pushUndo(); if(hits) applyScratch(hits); else if(slash){ applySlash(s,slash); saveSong(); } else if(ext){ addBarsDrag(ext); saveSong(); } else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:penW,p:G.p}); saveInk(); }
     drawInk();
     if(!cancel){ const before=s.rows.length; pad(s); if(s.rows.length!==before) saveSong(); if(hits || slash || ext || s.rows.length!==before || inkInSec(G.row)) renderRows(); }
   }else if(G.type==='erase'){ if(G.did){ saveInk(); drawMemos(); if(G.cued||G.sec) saveSong(); renderRows(); if(G.sec) textAfterErase(); else backFromErase(); } }
@@ -1634,7 +1640,7 @@ memoCanvases.forEach(c=>{
         G.p.push(r1(q.x),r1(q.y)); added=true;
       }
       if(!added) return;
-      drawMemo(c); memoStroke(c.getContext('2d'),{c:penColor,w:2.2,p:G.p});
+      drawMemo(c); memoStroke(c.getContext('2d'),{c:penColor,w:penW,p:G.p});
     }
     G.lx=p.x; G.ly=p.y;
   });
@@ -1643,7 +1649,7 @@ memoCanvases.forEach(c=>{
     gesture=null;
     if(!G.erase){ if(!cancel){
       const hits=scratchErase ? scratchHits(G.p,rid,{[rid]:0},2.2) : null;
-      pushUndo(); if(hits) applyScratch(hits); else inkOf(currentId).strokes.push({r:rid,c:penColor,w:2.2,p:G.p}); saveInk(); } }
+      pushUndo(); if(hits) applyScratch(hits); else inkOf(currentId).strokes.push({r:rid,c:penColor,w:penW,p:G.p}); saveInk(); } }
     else if(G.did){ saveInk(); if(G.cued||G.sec) saveSong(); if(G.cued||G.sec) renderRows(); if(G.sec) textAfterErase(); else backFromErase(); }
     else if(!cancel && !locked && song()[key]){ pushUndo(); song()[key]=''; saveSong(); $('f_'+key).value=''; renderTabs(); renderTimes(); if(key==='beatsPerBar') renderRows(); backFromErase(); } // 線に当たらなければ（タップでもなぞりでも）文字を空に
     drawInk(); drawMemo(c);
@@ -2347,6 +2353,14 @@ document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
 document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ penColor=b.dataset.color; if(mode!=='pen') mode='pen'; renderMode(); });
 ['input','change'].forEach(t=>$('penColorIn').addEventListener(t,e=>{ penColor=e.target.value; if(mode!=='pen') mode='pen'; renderMode(); }));
 $('scratchBtn').onclick=()=>{ scratchErase=!scratchErase; try{ localStorage.setItem(SCRATCH_KEY,scratchErase?'1':'0'); }catch(e){} renderMode(); };
+/* 太さはこの端末に覚える。書いた線はそれぞれの太さ（w）を持つ */
+const PENW_KEY='hakofu-penw', PEN_WIDTHS=[[1.2,'細い'],[2.2,'ふつう'],[4,'太い'],[7,'極太']];
+try{ const v=+localStorage.getItem(PENW_KEY); if(PEN_WIDTHS.some(([w])=>w===v)) penW=v; }catch(e){}
+$('penWBtn').onclick=()=>openSheet(`<h3>ペンの太さ</h3><div class="acts" style="flex-direction:column;align-items:stretch">${PEN_WIDTHS.map(([w,n])=>`<button class="btn wpick${w===penW?' main':''}" data-w="${w}"><span style="min-width:4em">${n}</span><i style="height:${w}px"></i></button>`).join('')}<button class="btn" data-w="">閉じる</button></div>`,
+  el=>el.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{
+    if(b.dataset.w){ penW=+b.dataset.w; try{ localStorage.setItem(PENW_KEY,penW); }catch(e){} if(mode!=='pen') mode='pen'; }
+    closeSheet(false); renderMode();
+  }));
 $('lassoBtn').onclick=()=>{ lasso=!lasso; renderMode(); };
 $('fingerBtn').onclick=()=>{ fingerDraw=!fingerDraw; try{ localStorage.setItem(FINGER_KEY,fingerDraw?'1':''); }catch(e){} renderMode(); };
 $('undoBtn').onclick=undo;
