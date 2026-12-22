@@ -1865,6 +1865,7 @@ function openBars(row){
     <div class="chips"><button class="chip" data-beat>／ 1拍足す</button><button class="chip" data-clear>入力を消す</button></div>
     <p id="nbPrev" style="margin:6px 0 0;font-weight:700;min-height:1.5em"></p>
     <p style="margin:6px 0 0;font-size:13px;color:#5a6170">数字を押しても閉じません（拍を足してから「決定」）。短くすると、なくなる小節のQも消えます（「元に戻す」で戻せます）。</p>
+    <div class="chips" style="margin-top:10px"><button class="chip" data-ins="above">＋ 上に段を入れる</button><button class="chip" data-ins="below">＋ 下に段を入れる</button></div>
     <div class="acts"><button class="btn" id="nbNo">やめる</button><button class="btn" id="nbEnd">${row.end?'ENDを外す':'END（この段で曲が終わる）'}</button><button class="btn main" id="nbOk">決定</button></div>`,
   el=>{
     const inp=el.querySelector('#nbIn');
@@ -1889,6 +1890,7 @@ function openBars(row){
     el.querySelector('[data-clear]').onclick=()=>{ inp.value=''; preview(); };
     preview();
     el.querySelector('#nbNo').onclick=()=>closeSheet(false);
+    el.querySelectorAll('[data-ins]').forEach(b=>b.onclick=()=>{ closeSheet(false); pushUndo(); insertRow(song(),row,b.dataset.ins); saveSong(); renderRows(); });
     el.querySelector('#nbOk').onclick=()=>apply(inp.value);
     el.querySelector('#nbEnd').onclick=()=>{
       closeSheet(false); pushUndo();
@@ -1916,6 +1918,11 @@ function openPlus(row){
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
   });
 }
+/* 段を割り込ませる。END の段の下に入れるときは、END を新しい段へ移す */
+function insertRow(s,row,where){
+  const n=newRow(); if(where==='below' && row.end){ delete row.end; n.end=true; }
+  s.rows.splice(s.rows.indexOf(row)+(where==='below'?1:0),0,n);
+}
 function openRowMenu(row){
   const s=song(); const i=s.rows.indexOf(row);
   openSheet(`
@@ -1932,8 +1939,7 @@ function openRowMenu(row){
       const a=b.dataset.a; if(a==='close'){ closeSheet(false); return; }
       if(a==='del'){ confirmSheet('この段を消します。Q・印・ペンの書き込みも消えます。','消す',()=>{ pushUndo(); s.rows.splice(s.rows.indexOf(row),1); inkOf(s.id).strokes=inkOf(s.id).strokes.filter(k=>k.r!==row.id); saveSong(); saveInk(); renderRows(); }); return; }
       pushUndo();
-      if(a==='above') s.rows.splice(s.rows.indexOf(row),0,newRow());
-      if(a==='below'){ const n=newRow(); if(row.end){ delete row.end; n.end=true; } s.rows.splice(s.rows.indexOf(row)+1,0,n); }
+      if(a==='above'||a==='below') insertRow(s,row,a);
       if(a==='reset') resetBars(row);
       saveSong(); closeSheet(false); renderRows();
     });
