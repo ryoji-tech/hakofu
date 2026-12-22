@@ -73,6 +73,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
     <button class="sw" data-color="#0f8a5f" style="background:#0f8a5f" aria-label="緑"></button>
     <label class="swc" id="penPick" title="色を選ぶ"><input type="color" id="penColorIn" value="#ff8800" aria-label="色を選ぶ"></label>
     <button class="tb" id="fingerBtn">指・社外ペン</button>
+    <button class="tb" id="lassoBtn" aria-pressed="false">⭕ 囲む</button>
   </div>
   <div class="grp end">
     <button class="tb" id="lockBtn" aria-pressed="false">🔓 ロック</button>
@@ -159,6 +160,9 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .back8{position:absolute;top:28px;width:52px;height:40px;border:1px solid #9aa1ad;border-radius:10px;background:#fff;font-size:15px;color:#333;cursor:pointer}
 .note{position:absolute;top:58px;font-size:11px;color:#555;white-space:nowrap;pointer-events:none}
 #ink,#live{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
+.selbox{position:absolute;border:2px dashed #1f78c8;background:rgba(31,120,200,.08);border-radius:8px;pointer-events:none;z-index:4}
+.mark.sel{color:#1f78c8}
+#selBar{position:fixed;left:12px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:31;display:none;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 24px);padding:8px 12px;background:#fff;border:1px solid #b9dcf3;border-radius:999px;box-shadow:0 6px 20px rgba(0,0,0,.18);font-weight:700;font-size:14px}
 #page{transform-origin:0 0}
 #page .head{margin:0 0 10px}
 /* TEXT：ペンの書き始めをスクロールに取られないようにし、欄の上に何も重ねない（手書きは欄の下に透けて見える） */
@@ -460,6 +464,7 @@ function barsSvg(s,row){
 const CUE_BLUE='#1f4fd8', CUE_COLORS=[CUE_BLUE,'#111111','#d9381e','#0f8a5f','#e8890c','#8a3ffc','#e0399b'];
 const cueColor=(s,c)=>c.color || s.cueColor || '';
 function renderRows(){
+  if(sel) lassoClear();
   const s=song(); pad(s);
   const {rowInfo,cueInfo,usedMarks}=derive(s); let maxW=0;
   const html=shownRows(s).map((row,ri)=>{
@@ -618,6 +623,9 @@ function renderMode(){
   $('penPick').style.background=custom?penColor:'';
   $('fingerBtn').classList.toggle('on',fingerDraw);
   $('scratchBtn').classList.toggle('on',scratchErase);
+  if(mode!=='pen' || locked) lasso=false;
+  $('lassoBtn').classList.toggle('on',lasso); $('lassoBtn').setAttribute('aria-pressed',lasso); $('lassoBtn').style.display=locked?'none':'';
+  if(!lasso) lassoReset();
   $('hint').textContent=HINTS[mode];
   $('markOpts').style.display=mode==='mark'?'flex':'none';
   $('markOpts').parentElement.classList.toggle('marking',mode==='mark');
@@ -667,6 +675,15 @@ function paintLive(){
   for(let i=0;i<G.p.length;i+=2){ b[0]=Math.min(b[0],G.p[i]); b[2]=Math.max(b[2],G.p[i]); b[1]=Math.min(b[1],G.p[i+1]+G.top); b[3]=Math.max(b[3],G.p[i+1]+G.top); }
   liveBox=b;
   paintStroke(lctx,{c:penColor,w:2.2,p:G.p},G.top);
+}
+function paintLasso(p){
+  clearLive();
+  const b=[Infinity,Infinity,-Infinity,-Infinity];
+  for(let i=0;i<p.length;i+=2){ b[0]=Math.min(b[0],p[i]); b[2]=Math.max(b[2],p[i]); b[1]=Math.min(b[1],p[i+1]); b[3]=Math.max(b[3],p[i+1]); }
+  liveBox=b;
+  lctx.strokeStyle='#1f78c8'; lctx.lineWidth=1.6; lctx.setLineDash([6,5]); lctx.beginPath(); lctx.moveTo(p[0],p[1]);
+  for(let i=2;i<p.length;i+=2) lctx.lineTo(p[i],p[i+1]);
+  lctx.stroke(); lctx.setLineDash([]);
 }
 function rowTops(){ const m={}; document.querySelectorAll('.row').forEach(el=>m[el.dataset.row]=el.offsetTop); return m; }
 /* 手書きの線をならす（保存してある点は変えず、描くときだけ）。
@@ -1007,6 +1024,86 @@ function samples(e){
   return ok?c:[e];
 }
 function rowElAtY(y){ for(const el of document.querySelectorAll('.row')){ if(y>=el.offsetTop && y<el.offsetTop+el.offsetHeight) return el; } return null; }
+/* ───────── 囲んでコピー（ペンのモードの中） ─────────
+   手書きの線と印を丸で囲んで選ぶ。コピーしたあと、貼りたい拍をタップすると、いちばん左のものがその拍に来る。Qは対象外 */
+let lasso=false, sel=null, clip=null;  /* sel={strokes:Set, marks:Set(id)} */
+function selBar(html,handlers){
+  let b=$('selBar');
+  if(!b){ b=document.createElement('div'); b.id='selBar'; document.body.appendChild(b); }
+  b.style.display=html?'flex':'none'; b.innerHTML=html||'';
+  Object.entries(handlers||{}).forEach(([k,fn])=>{ b.querySelector(`[data-s="${k}"]`).onclick=fn; });
+}
+function lassoClear(){
+  sel=null; document.querySelectorAll('.selbox').forEach(e=>e.remove());
+  document.querySelectorAll('.mark.sel').forEach(e=>e.classList.remove('sel'));
+  if(clip && lasso) pasteBar(); else selBar('');
+}
+function lassoReset(){ clip=null; lassoClear(); }
+function pasteBar(msg){
+  selBar(`<span>${msg||'貼りたい拍をタップ'}</span><button class="btn main" data-s="end">終わる</button>`,{end:()=>lassoReset()});
+}
+const inPoly=(x,y,P)=>{ let c=false; for(let i=0,j=P.length-2;i<P.length;j=i,i+=2){
+  if((P[i+1]>y)!==(P[j+1]>y) && x<(P[j]-P[i])*(y-P[i+1])/(P[j+1]-P[i+1])+P[i]) c=!c; } return c; };
+function lassoSelect(P){
+  lassoClear();
+  const tops=rowTops(), strokes=new Set(), marks=new Set(), box=[Infinity,Infinity,-Infinity,-Infinity];
+  const grow=(x,y)=>{ box[0]=Math.min(box[0],x); box[1]=Math.min(box[1],y); box[2]=Math.max(box[2],x); box[3]=Math.max(box[3],y); };
+  inkOf(currentId).strokes.forEach(st=>{
+    const top=tops[st.r]; if(top==null) return;  /* 上の欄やメモの手書きは対象外 */
+    let n=0; for(let i=0;i<st.p.length;i+=2) if(inPoly(st.p[i],st.p[i+1]+top,P)) n++;
+    if(n<st.p.length/2*0.6) return;
+    strokes.add(st); for(let i=0;i<st.p.length;i+=2) grow(st.p[i],st.p[i+1]+top);
+  });
+  document.querySelectorAll('#rows .mark').forEach(el=>{
+    const x=markMid(el), y=el.closest('.row').offsetTop+MARK_Y; if(!inPoly(x,y,P)) return;
+    marks.add(el.dataset.cue); el.classList.add('sel'); grow(x-el.offsetWidth/2,y-10); grow(x+el.offsetWidth/2,y+10);
+  });
+  const n=strokes.size+marks.size;
+  if(!n){ if(clip) pasteBar(); return; }
+  sel={strokes,marks};
+  const d=document.createElement('div'); d.className='selbox';
+  Object.assign(d.style,{left:box[0]-6+'px',top:box[1]-6+'px',width:box[2]-box[0]+12+'px',height:box[3]-box[1]+12+'px'});
+  $('score').appendChild(d);
+  selBar(`<span>${n}個</span><button class="btn main" data-s="copy">コピー</button><button class="btn warn" data-s="del">消す</button><button class="btn" data-s="no">やめる</button>`,
+    {copy:lassoCopy, del:lassoDelete, no:()=>lassoClear()});
+}
+function lassoCopy(){
+  const s=song(), tops=rowTops(), items=[];
+  s.rows.forEach((row,ri)=>{
+    const {g}=geom(s,row);
+    (row.marks||[]).forEach(k=>{ if(!sel.marks.has(k.id)) return; const it=g.find(it=>it.b.id===k.barId); if(it) items.push({ri,x:cueX(it,k.beat),t:k.t}); });
+    sel.strokes.forEach(st=>{ if(st.r!==row.id) return; let x=Infinity; for(let i=0;i<st.p.length;i+=2) x=Math.min(x,st.p[i]); items.push({ri,x,st:{c:st.c,w:st.w,p:st.p.slice()}}); });
+  });
+  if(!items.length) return;
+  /* 基準はいちばん左のもの。その拍の位置どうしを合わせる */
+  const first=items.reduce((a,b)=>b.x<a.x?b:a), top=Math.min(...items.map(i=>i.ri));
+  const anchor=snapQ(s.rows[first.ri],first.x)?.px ?? first.x;
+  clip={anchor, items:items.map(i=>({...i,ri:i.ri-top}))};
+  lassoClear();
+}
+function lassoDelete(){
+  pushUndo();
+  const k=inkOf(currentId); k.strokes=k.strokes.filter(st=>!sel.strokes.has(st));
+  song().rows.forEach(r=>{ if(r.marks) r.marks=r.marks.filter(m=>!sel.marks.has(m.id)); });
+  saveInk(); saveSong(); lassoClear(); drawInk(); renderRows();
+}
+function lassoPaste(x,y){
+  const s=song(), el=rowElAtY(y); if(!el) return;
+  const at=s.rows.findIndex(r=>r.id===el.dataset.row), to=snapQ(s.rows[at],x);
+  if(!to){ pasteBar('段の線の上の拍をタップしてください'); return; }
+  const dx=to.px-clip.anchor; let skipped=0;
+  pushUndo();
+  clip.items.forEach(i=>{
+    while(s.rows.length<=at+i.ri) s.rows.push(newRow());
+    const row=s.rows[at+i.ri];
+    if(i.st){ inkOf(s.id).strokes.push({r:row.id,c:i.st.c,w:i.st.w,p:i.st.p.map((v,n)=>n%2?v:r1(v+dx))}); return; }
+    const t=snapQ(row,i.x+dx); if(!t){ skipped++; return; }  /* 段からはみ出る印は貼らない */
+    row.marks=(row.marks||[]).filter(m=>!(m.barId===t.bar.id && m.beat===t.beat));
+    row.marks.push({id:uid(),barId:t.bar.id,beat:t.beat,t:i.t});
+  });
+  pad(s); saveSong(); saveInk(); renderRows(); drawInk();
+  pasteBar(skipped?`貼りました（段に入らない印 ${skipped}個は除きました）`:'貼りました。続けて貼れます');
+}
 function rowOf(el){ return song().rows.find(r=>r.id===el.dataset.row); }
 function barAt(row,x){ const {g}=geom(song(),row); const lx=x-LEFT; return g.find(it=>lx>=it.x && lx<it.x+it.w)||null; }
 function snapQ(row,x){
@@ -1111,13 +1208,14 @@ sc.addEventListener('touchstart',e=>{
 
 sc.addEventListener('pointerdown',e=>{
   if(gesture?.type==='stretch') return;
-  armHold(e);
+  if(!(mode==='pen' && lasso)) armHold(e);
   penTap=(e.pointerType==='pen' && mode!=='erase' && mode!=='pen') ? (b=>b?{b,pid:e.pointerId,x:e.clientX,y:e.clientY,t:Date.now()}:null)(e.target.closest?.('[data-act]')) : null;
   lastPT=e.pointerType; const p=pt(e);
   if(mode==='pen'||mode==='erase'){
     if(!canDraw(e)) return;
     if(gesture && e.pointerType==='touch' && (gesture.type==='pen'||gesture.type==='erase')) return;
     e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){}
+    if(mode==='pen' && lasso){ gesture={type:'lasso',pt:e.pointerType,pid:e.pointerId,p:[p.x,p.y]}; clearLive(); return; }
     if(mode==='pen'){
       const el=rowElAtY(p.y); if(!el) return;
       gesture={type:'pen',t:Date.now(),pt:e.pointerType,pid:e.pointerId,row:el.dataset.row,top:el.offsetTop,p:[r1(p.x),r1(p.y-el.offsetTop)],lx:p.x,ly:p.y,btn:e.pointerType!=='touch'?e.target.closest?.('[data-act]'):null};
@@ -1147,7 +1245,10 @@ sc.addEventListener('pointermove',e=>{
     const evs=samples(e);
     for(const ev of evs){ const p=pt(ev); G.path.push(p.x,p.y); }
   }
-  if(G.type==='pen'){
+  if(G.type==='lasso'){
+    for(const ev of samples(e)){ const q=pt(ev); G.p.push(q.x,q.y); }
+    paintLasso(G.p);
+  }else if(G.type==='pen'){
     const evs=samples(e);
     for(const ev of evs){
       const p=pt(ev); if(Math.hypot(p.x-G.lx,p.y-G.ly)<Math.max(0.3,0.7/zoom)) continue;
@@ -1168,6 +1269,14 @@ function endGesture(e,cancel){
   if(!gesture || e.pointerId!==gesture.pid) return;
   const G=gesture; gesture=null; const s=song(); clearLive();
   if(G.type==='stretch'){ endStretch(G); return; }
+  if(G.type==='lasso'){
+    /* ほとんど動かなければタップ。それ以外は囲み */
+    let far=0; for(let i=0;i<G.p.length;i+=2) far=Math.max(far,Math.hypot(G.p[i]-G.p[0],G.p[i+1]-G.p[1]));
+    if(far<8/zoom){ if(cancel) return; if(sel) lassoClear(); else if(clip) lassoPaste(G.p[0],G.p[1]); }
+    else if(G.p.length>=8) lassoSelect(G.p);
+    if(deferred){ deferred=false; renderAll(); }
+    return;
+  }
   if(G.path && !cancel){ const p=pt(e); G.path.push(p.x,p.y); }  /* 素早い線は、離した位置まで入れないと短すぎて斜線にならない */
   if(G.path && G.type!=='tapl' && canScratch(G)){  /* 譜割りでは、ぐるぐる消しもしない */
     if(G.home) G.el.style.left=G.home;
@@ -2225,6 +2334,7 @@ document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
 document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ penColor=b.dataset.color; if(mode!=='pen') mode='pen'; renderMode(); });
 ['input','change'].forEach(t=>$('penColorIn').addEventListener(t,e=>{ penColor=e.target.value; if(mode!=='pen') mode='pen'; renderMode(); }));
 $('scratchBtn').onclick=()=>{ scratchErase=!scratchErase; try{ localStorage.setItem(SCRATCH_KEY,scratchErase?'1':'0'); }catch(e){} renderMode(); };
+$('lassoBtn').onclick=()=>{ lasso=!lasso; renderMode(); };
 $('fingerBtn').onclick=()=>{ fingerDraw=!fingerDraw; try{ localStorage.setItem(FINGER_KEY,fingerDraw?'1':''); }catch(e){} renderMode(); };
 $('undoBtn').onclick=undo;
 $('sortBtn').onclick=sortCueNumbers;
