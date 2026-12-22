@@ -149,7 +149,7 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .cue.long{font-size:9.5px}
 .cue.drag{background:var(--hl);z-index:5}
 /* 段の線の下に置く印（v や W）。Qの下から次のQまでの印が、そのQのネームになる */
-.mark{position:absolute;top:50px;transform:translateX(-50%);font-size:15px;font-weight:700;line-height:20px;color:#111;white-space:nowrap;pointer-events:none;z-index:2}
+.mark{position:absolute;top:50px;font-size:15px;font-weight:700;line-height:20px;color:#111;white-space:nowrap;pointer-events:none;z-index:2}
 .score.m-erase .mark{pointer-events:auto}
 .mark.far{color:#a0a6b0}  /* Qから遠く、ネームに入らない印 */
 #markOpts{min-width:0;flex-shrink:1;flex-wrap:wrap}  /* 印が多いので、入りきらないときは折り返して全部見せる */
@@ -352,6 +352,7 @@ function pad(s){
 /* END の段（row.end）で曲が終わる。それより下の段は表示とPDFに出さない（データは残す） */
 const shownRows=s=>{ const i=s.rows.findIndex(r=>r.end); return i<0?s.rows:s.rows.slice(0,i+1); };
 /* Qの丸の中心：その拍の目盛りと次の目盛りのあいだ */
+const MARK_IN=4, MARK_GAP=5;  /* 印の書き出しは拍の少し左。となりの印との間 */
 const cueX=(it,beat)=>LEFT+it.x+it.w*(it.vis.indexOf(beat)+0.5)/it.vis.length;
 /* 段が最初の8小節から変わっているか／最初の8小節に戻す */
 const rowChanged=row=>row.bars.length!==8 || row.bars.some(b=>b.beats!=null || b.off || b.cut?.length);
@@ -483,15 +484,27 @@ function renderRows(){
     });
     (row.marks||[]).forEach(k=>{
       const it=byId[k.barId]; if(!it || !it.vis.includes(k.beat)) return;
-      h+=`<span class="mark${usedMarks.has(k.id)?'':' far'}" data-cue="${k.id}" style="left:${cueX(it,k.beat)}px">${esc(k.t)}</span>`;
+      h+=`<span class="mark${usedMarks.has(k.id)?'':' far'}" data-cue="${k.id}" style="left:${cueX(it,k.beat)-MARK_IN}px">${esc(k.t)}</span>`;
     });
     row.bars.forEach(b=>{ if(b.note && !byId[b.id].hide){ const it=byId[b.id]; h+=`<span class="note" style="left:${LEFT+it.x+2}px">${esc(b.note)}</span>`; } });
     return h+'</div>';
   }).join('');
   $('rows').innerHTML=html;
   $('score').style.width=(LEFT+maxW+184)+'px';
+  spreadMarks();
   applyZoom(); sizeInk(); drawInk();
 }
+/* 前の印にかかるときは、右へずらす */
+function spreadMarks(){
+  document.querySelectorAll('#rows .row').forEach(r=>{
+    let end=-Infinity;
+    [...r.querySelectorAll('.mark')].sort((a,b)=>parseFloat(a.style.left)-parseFloat(b.style.left)).forEach(el=>{
+      const x=Math.max(parseFloat(el.style.left),end+MARK_GAP); el.style.left=x+'px'; end=x+el.offsetWidth;
+    });
+  });
+}
+/* 印は左寄せなので、真ん中は幅の半分だけ右 */
+const markMid=el=>parseFloat(el.style.left)+el.offsetWidth/2;
 function applyZoom(){
   const page=$('page'), box=$('zoomBox'), wrap=$('wrap');
   if(zoom===1){ page.style.transform=''; page.style.width=''; box.style.width=box.style.height=box.style.overflow=box.style.margin=''; }
@@ -1302,7 +1315,7 @@ function scratchedCues({me,x1,x2,y1,y2}){
   const cues=new Set(); if(locked) return cues;
   document.querySelectorAll('.cue,.mark').forEach(el=>{
     const mark=el.classList.contains('mark');
-    const cx=parseFloat(el.style.left), cy=el.closest('.row').offsetTop+(mark?MARK_Y:CUE_Y), R=mark?10:15;
+    const cx=mark?markMid(el):parseFloat(el.style.left), cy=el.closest('.row').offsetTop+(mark?MARK_Y:CUE_Y), R=mark?10:15;
     if(cx<x1 || cx>x2 || cy<y1-6 || cy>y2+6) return;
     const count=(ax,ay,bx,by)=>{ let n=0;
       for(let j=1;j<me.length;j++){ const a=me[j-1], b=me[j];
@@ -1650,7 +1663,9 @@ function eraseCues(a,b){
   const G=gesture; const hit=new Set();
   document.querySelectorAll('.cue,.mark').forEach(el=>{
     const top=el.closest('.row').offsetTop+(el.classList.contains('mark')?MARK_Y:CUE_Y);
-    if(distPS(parseFloat(el.style.left),top,a.x,a.y,b.x,b.y)<15) hit.add(el.dataset.cue);
+    /* 長い印は、文字のどこをなぞっても消える */
+    const m=el.classList.contains('mark'), x0=parseFloat(el.style.left)+(m?MARK_IN:0), x1=m?Math.max(x0,parseFloat(el.style.left)+el.offsetWidth-MARK_IN):x0;
+    for(let x=x0;;x=Math.min(x1,x+8)){ if(distPS(x,top,a.x,a.y,b.x,b.y)<15){ hit.add(el.dataset.cue); break; } if(x>=x1) break; }
   });
   if(!hit.size) return;
   if(!G.did){ pushUndo(); G.did=true; }
@@ -2515,9 +2530,12 @@ function drawRowPdf(g,s,row,ri,info){
     drawText(g,String(ci.no),x,cy+0.5,15,cc,'center',23);
     if(c.name) drawText(g,c.name,x+17,cy,12,'#333','left',120);
   });
-  (row.marks||[]).forEach(k=>{
-    const it=byId[k.barId]; if(!it || !it.vis.includes(k.beat)) return;
-    drawText(g,k.t,cueX(it,k.beat),y+9,13,'#000','center',40,true);
+  let end=-Infinity;
+  (row.marks||[]).filter(k=>byId[k.barId]?.vis.includes(k.beat))
+    .map(k=>({t:k.t,x:cueX(byId[k.barId],k.beat)-MARK_IN})).sort((a,b)=>a.x-b.x).forEach(k=>{
+    const x=Math.max(k.x,end+MARK_GAP);
+    drawText(g,k.t,x,y+9,13,'#000','left',60,true);
+    end=x+Math.min(60,g.measureText(k.t).width);
   });
 }
 /* 上の表。1枚目はすべて、2枚目以降は M/No. と曲名だけを入れる */
