@@ -168,6 +168,7 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 #ink,#live{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
 .selbox{position:absolute;border:2px dashed #1f78c8;background:rgba(31,120,200,.08);border-radius:8px;pointer-events:none;z-index:4}
 .mark.sel{color:#1f78c8}
+.mark.drag{color:#1f78c8;font-size:19px;z-index:5}
 #selBar{position:fixed;left:12px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:31;display:none;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 24px);padding:8px 12px;background:#fff;border:1px solid #b9dcf3;border-radius:999px;box-shadow:0 6px 20px rgba(0,0,0,.18);font-weight:700;font-size:14px}
 #page{transform-origin:0 0}
 #page .head{margin:0 0 10px}
@@ -617,6 +618,37 @@ function putMark(rowEl,x){
   else if(same.t===markSel) row.marks=row.marks.filter(k=>k!==same);
   else same.t=markSel;
   pad(song()); saveSong(); renderRows();
+}
+/* 印のモード：置いた印は引っ張って動かせる（別の段にも） */
+function markAt(rowEl,e){
+  let best=null, d=Infinity;
+  rowEl.querySelectorAll('.mark').forEach(el=>{
+    const r=el.getBoundingClientRect();
+    if(e.clientX<r.left-6 || e.clientX>r.right+6 || e.clientY<r.top-6 || e.clientY>r.bottom+8) return;
+    const far=Math.abs(e.clientX-(r.left+r.right)/2); if(far<d){ d=far; best=el; }
+  });
+  return best;
+}
+function dragMark(G,e){
+  if(!G.moved && Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>8){ G.moved=true; G.el.classList.add('drag'); }
+  if(!G.moved) return;
+  const p=pt(e), rowEl=rowElAtY(p.y); if(!rowEl) return;
+  const row=rowOf(rowEl), t=row && snapQ(row,G.base+p.x-G.x); if(!t) return;
+  G.to={row:row.id,barId:t.bar.id,beat:t.beat};
+  if(G.el.parentNode!==rowEl) rowEl.appendChild(G.el);
+  G.el.style.left=(t.px-MARK_IN)+'px';
+}
+/* 動かした先に印があるときは、入れ替える（どちらも消さない） */
+function moveMark(G){
+  const s=song(), from=s.rows.find(r=>r.id===G.row), to=s.rows.find(r=>r.id===G.to.row);
+  const m=from?.marks?.find(k=>k.id===G.markId); if(!m || !to) return;
+  if(from===to && m.barId===G.to.barId && m.beat===G.to.beat) return;
+  const other=(to.marks||[]).find(k=>k!==m && k.barId===G.to.barId && k.beat===G.to.beat);
+  pushUndo();
+  from.marks=from.marks.filter(k=>k!==m);
+  if(other){ to.marks=to.marks.filter(k=>k!==other); other.barId=m.barId; other.beat=m.beat; from.marks.push(other); }
+  m.barId=G.to.barId; m.beat=G.to.beat; (to.marks ||= []).push(m);
+  pad(s); saveSong();
 }
 function renderMode(){
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
@@ -1137,7 +1169,7 @@ let gesture=null, lastPT='mouse';
   }else if(mode==='layout'){
     if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
   }else if(mode!=='pen' && mode!=='erase') return;
-  if((gesture && gesture.pt==='pen') || [...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
+  if((gesture && (gesture.pt==='pen' || gesture.type==='mk')) || [...e.touches].some(t=>t.touchType==='stylus')) e.preventDefault();
 },{passive:false}));
 
 /* ペンのタップでボタン（セクション名・小節数など）を開く：消しゴム以外のどのモードでも。
@@ -1240,6 +1272,17 @@ sc.addEventListener('pointerdown',e=>{
     if(e.pointerType!=='touch'){ e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
     return;
   }
+  if(mode==='mark' && !locked && !e.target.closest('button,input')){
+    const rowEl=e.target.closest('.row'), el=rowEl && markAt(rowEl,e);
+    const row=el && rowOf(rowEl), m=row?.marks?.find(k=>k.id===el.dataset.cue);
+    const it=m && geom(song(),row).g.find(it=>it.b.id===m.barId);
+    if(it){
+      cancelHold(); penTap=null;
+      gesture={type:'mk',pid:e.pointerId,pt:e.pointerType,row:row.id,rowEl,el,markId:m.id,base:cueX(it,m.beat),sx:e.clientX,sy:e.clientY,x:p.x,moved:false,to:null,path:[p.x,p.y]};
+      if(e.pointerType!=='touch'){ e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
+      return;
+    }
+  }
   const cueEl=e.target.closest('.cue');
   if(cueEl && mode==='q'){
     gesture={type:'cue',pid:e.pointerId,cueId:cueEl.dataset.cue,el:cueEl,rowEl:cueEl.closest('.row'),sx:e.clientX,sy:e.clientY,moved:false,to:null,pt:e.pointerType,path:[p.x,p.y],home:cueEl.style.left};
@@ -1278,6 +1321,10 @@ sc.addEventListener('pointermove',e=>{
     /* ぐるぐるし始めたら（往復しているので）丸は動かさない */
     if(G.moved && canScratch(G) && scratchShape(G.path,0,1)){ G.el.style.left=G.home; G.el.classList.remove('drag'); }
     else if(G.moved){ const t=snapQ(rowOf(G.rowEl),pt(e).x); if(t){ G.to=t; G.el.style.left=t.px+'px'; } }
+  }else if(G.type==='mk'){
+    /* ぐるぐる消しを始めたら、印は動かさない */
+    if(G.moved && canScratch(G) && scratchShape(G.path,0,1)){ G.to=null; G.el.classList.remove('drag'); }
+    else dragMark(G,e);
   }else if(G.type==='tapq'||G.type==='tapm'){ if(Math.hypot(e.clientX-G.sx,e.clientY-G.sy)>10) G.dead=true; }
 
 });
@@ -1336,6 +1383,10 @@ function endGesture(e,cancel){
     }else openCue(G.cueId);
   }else if(G.type==='tapq'){ if(!cancel && !G.dead) addCue(G.rowEl,G.x); }
   else if(G.type==='tapm'){ if(!cancel && !G.dead) putMark(G.rowEl,G.x); }
+  else if(G.type==='mk'){
+    if(!cancel && !G.moved) putMark(G.rowEl,G.x);  /* 動かさなければ、今まで通りのタップ */
+    else{ if(!cancel && G.to) moveMark(G); renderRows(); }
+  }
 
   if(deferred){ deferred=false; renderAll(); }
 }
