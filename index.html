@@ -570,10 +570,10 @@ function renderTimes(){
   $('times').textContent = bpm>0 ? `1Beat ${(60/bpm).toFixed(2)}s ／ 1Bar ${(60/bpm*bpb).toFixed(2)}s ／ 8Bars ${(60/bpm*bpb*8).toFixed(2)}s` : 'BPMを入れると1拍・1小節・8小節の秒数が出ます';
 }
 const HINTS={
-  layout:'Qも印も手書きも入りません。セクション名と小節数の枠をタップして直せます。ペンで斜線を引くと小節・拍が消え、小節の終わりから右へ引っ張ると増えます。段の終わりを長押しして左右に引いても増減できます。',
-  q:'拍の目盛りのあいだをタップすると、段の線より上ならQの丸、線より下なら上で選んだ印が置けます。同じ印をもう一度タップすると消え、引っ張ると動かせます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（薄い色の印は入りません）。ペンで小節の上に斜線を引くと、その小節（細い斜線なら、その拍）を消せます。丸をタップでネーム入力、ドラッグで移動。丸のすぐ上をタップすると、右上に×（クロスフェード）が付きます（もう一度で外れます）。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
+  layout:'Qも印も手書きも入りません。セクション名と小節数の枠をタップして直せます。ペンで小節の終わりから右へ引っ張ると増えます。段の終わりを長押しして左右に引いても増減できます。',
+  q:'拍の目盛りのあいだをタップすると、段の線より上ならQの丸、線より下なら上で選んだ印が置けます。同じ印をもう一度タップすると消え、引っ張ると動かせます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（薄い色の印は入りません）。丸をタップでネーム入力、ドラッグで移動。丸のすぐ上をタップすると、右上に×（クロスフェード）が付きます（もう一度で外れます）。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
   text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
-  pen:'箱譜と上の欄に、手書きのまま書けます。小節の終わりの点線からペンで右へ引っ張ると、小節が増えます。小節の上に斜線を1本引くと、その小節を消せます。細い斜線なら、その拍だけ消せます（「元に戻す」で戻せます）。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
+  pen:'箱譜と上の欄に、手書きのまま書けます。小節の終わりの点線からペンで右へ引っ張ると、小節が増えます。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
   erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
 };
 let markSel='v';  /* 今置く印 */
@@ -1064,7 +1064,7 @@ function undo(){
 const sc=$('score');
 function ptc(x,y){ const r=sc.getBoundingClientRect(); return {x:(x-r.left)/zoom-sc.clientLeft, y:(y-r.top)/zoom-sc.clientTop}; }
 function pt(e){ return ptc(e.clientX,e.clientY); }
-/* 1回の移動にまとめられた細かい点。新しいiPadOSで座標がずれて届くと線の形がこわれる（斜線の判定に失敗する）ので、
+/* 1回の移動にまとめられた細かい点。新しいiPadOSで座標がずれて届くと線の形がこわれるので、
    本体の点から大きく離れた点がまじるときは、本体の点だけを使う */
 function samples(e){
   const c=e.getCoalescedEvents?e.getCoalescedEvents():[];
@@ -1348,7 +1348,7 @@ function endGesture(e,cancel){
     if(deferred){ deferred=false; renderAll(); }
     return;
   }
-  if(G.path && !cancel){ const p=pt(e); G.path.push(p.x,p.y); }  /* 素早い線は、離した位置まで入れないと短すぎて斜線にならない */
+  if(G.path && !cancel){ const p=pt(e); G.path.push(p.x,p.y); }  /* 素早い線も、離した位置まで入れる */
   if(G.path && G.type!=='tapl' && canScratch(G)){  /* 譜割りでは、ぐるぐる消しもしない */
     if(G.home) G.el.style.left=G.home;
     const shape=scratchShape(G.path,0,1), cues=shape && scratchedCues(shape);
@@ -1359,12 +1359,10 @@ function endGesture(e,cancel){
     }
   }
   if((G.type==='tapq'||G.type==='tapm'||G.type==='tapl'||G.type==='cue') && (!cancel || (G.pt==='pen' && G.path.length>=8)) && G.pt!=='touch' && G.path && G.path.length>=4){
-    /* 「Qを置く」「印」のときも、ペン（とマウス）の斜線で小節・拍を消し、小節の続きの引っ張りで増やす。指の動きはスクロール */
+    /* 「Qを置く」「印」のときも、ペン（とマウス）で小節の続きを引っ張ると増やせる。指の動きはスクロール */
     const top=G.rowEl.offsetTop, st={p:G.path.map((v,i)=>i%2?v-top:v),row:G.rowEl.dataset.row};
     const ex=G.type!=='cue' && extendBars(s,st);
     if(ex){ pushUndo(); addBarsDrag(ex); saveSong(); renderRows(); if(deferred){ deferred=false; renderAll(); } return; }
-    const sl=slashBar(s,st);
-    if(sl){ pushUndo(); applySlash(s,sl); saveSong(); saveInk(); drawInk(); renderRows(); if(deferred){ deferred=false; renderAll(); } return; }
   }
   if(G.type==='pen' && !cancel && G.btn && Date.now()-G.t<500 && G.p.length<=2 && Math.hypot(pt(e).x-G.lx,pt(e).y-G.ly)<6/zoom){
     if(!locked && G.btn.isConnected) doAct(G.btn);  /* ペンのタップ＝ボタン（セクション・小節数など）。点は残さない */
@@ -1374,10 +1372,9 @@ function endGesture(e,cancel){
     else if(G.pt==='pen' && G.p.length>=8) cancel=false;
     const hits=!cancel && scratchErase ? scratchHits(G.p,G.row,rowTops()) : null;
     const ext=!cancel && !hits ? extendBars(s,G) : null;
-    const slash=!cancel && !hits && !ext ? slashBar(s,G) : null;
-    if(!cancel){ pushUndo(); if(hits) applyScratch(hits); else if(slash){ applySlash(s,slash); saveSong(); } else if(ext){ addBarsDrag(ext); saveSong(); } else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:penW,p:G.p}); saveInk(); }
+    if(!cancel){ pushUndo(); if(hits) applyScratch(hits); else if(ext){ addBarsDrag(ext); saveSong(); } else inkOf(s.id).strokes.push({r:G.row,c:penColor,w:penW,p:G.p}); saveInk(); }
     drawInk();
-    if(!cancel){ const before=s.rows.length; pad(s); if(s.rows.length!==before) saveSong(); if(hits || slash || ext || s.rows.length!==before || inkInSec(G.row)) renderRows(); }
+    if(!cancel){ const before=s.rows.length; pad(s); if(s.rows.length!==before) saveSong(); if(hits || ext || s.rows.length!==before || inkInSec(G.row)) renderRows(); }
   }else if(G.type==='erase'){ if(G.did){ saveInk(); drawMemos(); if(G.cued||G.sec) saveSong(); renderRows(); if(G.sec) textAfterErase(); else backFromErase(); } }
   else if(G.type==='cue'){
     G.el.classList.remove('drag');
@@ -1549,30 +1546,6 @@ function scratchHits(p,rid,tops,u=1){
   if(!hit.length && !cues.size) return null;
   return {strokes:new Set(hit.length?[...hit,...near]:[]), cues};
 }
-/* 小節の上に斜線を1本引くと、その小節を消す（小節数が減って、バーも詰まる）。
-   1拍の幅におさまる細い斜線なら、その拍だけを消す（拍が詰まる。bar.cut）。
-   ほぼ真っすぐで、斜め（25〜80度）、小節線の高さをまたぎ、1つの小節におさまる線だけ。ロック中は消さない */
-function slashBar(s,G){
-  const p=G.p; if(locked || p.length<4) return null;
-  const row=s.rows.find(r=>r.id===G.row); if(!row) return null;
-  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9,len=0;
-  for(let i=0;i<p.length;i+=2){ x0=Math.min(x0,p[i]); x1=Math.max(x1,p[i]); y0=Math.min(y0,p[i+1]); y1=Math.max(y1,p[i+1]); if(i) len+=Math.hypot(p[i]-p[i-2],p[i+1]-p[i-1]); }
-  const dx=p[p.length-2]-p[0], dy=p[p.length-1]-p[1], chord=Math.hypot(dx,dy);
-  if(chord<22 || len>chord*1.4) return null;
-  const ang=Math.atan2(Math.abs(dy),Math.abs(dx))*180/Math.PI; if(ang<15 || ang>82) return null;
-  if(y1-y0<12 || y0>LINE_Y+8 || y1<LINE_Y-8) return null;
-  const {g,width}=geom(s,row); let mx=(x0+x1)/2-LEFT;
-  if(mx>=width && x0-LEFT<width-6 && ang>=22) mx=width-1;
-  const it=g.find(it=>!it.hide && mx>=it.x && mx<it.x+it.w); if(!it) return null;
-  const m=it.w*0.45, last=it.x+it.w>=width-1; if(x0-LEFT<it.x-m || x1-LEFT>it.x+it.w+(last?it.w:m)) return null;
-  const bw=it.w/it.vis.length;
-  if(it.vis.length>1 && x1-x0<=bw*1.6){  /* 1拍の幅の細い斜線は、その拍だけ */
-    const vi=Math.max(0,Math.min(it.vis.length-1,Math.floor((mx-it.x)/bw)));
-    return {row,it,kind:'beat',beat:it.vis[vi],vi,bw};
-  }
-  if(row.bars.length<2) return null;
-  return {row,it,kind:'bar'};
-}
 /* 小節の終わり（点線のあたり）からペンで右へ真っすぐ引っ張ると、引っ張った長さの拍だけ小節が増える。
    4拍子なら4拍ぶんで1小節、半端は端数の拍（「5//」のように）になる */
 function extendBars(s,G){
@@ -1615,33 +1588,6 @@ function addBarsDrag(c){
   const row=c.row, last=row.bars[row.bars.length-1];
   if(last && plainPart(last)) last.beats+=c.n; else row.bars.push({id:uid(),beats:c.n,off:false});
   normalizeTail(row,c.bpb);
-}
-const applySlash=(s,c)=>c.kind==='beat' ? cutBeat(s,c) : cutBar(s,c);
-/* 段 row の x 範囲 [bx0,bx1) の手書きを消し、右にあるものを w だけ左へ詰める */
-function closeInk(s,row,bx0,bx1,w){
-  const d=inkOf(s.id);
-  d.strokes=d.strokes.filter(k=>{
-    if(k.r!==row.id) return true;
-    let a=1e9,b=-1e9; for(let i=0;i<k.p.length;i+=2){ a=Math.min(a,k.p[i]); b=Math.max(b,k.p[i]); }
-    const c=(a+b)/2; if(c>=bx0 && c<bx1) return false;
-    if(c>=bx1) for(let i=0;i<k.p.length;i+=2) k.p[i]=r1(k.p[i]-w);
-    return true;
-  });
-}
-/* その拍を消す。上のQ・印も消え、拍の中の手書きも消え、右の手書きは詰める */
-function cutBeat(s,{row,it,beat,vi,bw}){
-  const b=it.b, x0=LEFT+it.x+vi*bw;
-  b.cut=[...(b.cut||[]),beat].sort((p,q)=>p-q);
-  row.cues=row.cues.filter(c=>!(c.barId===b.id && c.beat===beat));
-  if(row.marks) row.marks=row.marks.filter(k=>!(k.barId===b.id && k.beat===beat));
-  closeInk(s,row,x0,x0+bw,bw);
-}
-/* その小節を消す。上のQ・印も消え、小節の中の手書きも消え、右の手書きは詰めてずらす */
-function cutBar(s,{row,it}){
-  const bx0=LEFT+it.x;
-  row.bars.splice(row.bars.indexOf(it.b),1);
-  keepOnBars(row,new Set(row.bars.map(b=>b.id)));
-  closeInk(s,row,bx0,bx0+it.w,it.w);
 }
 function applyScratch(h){
   const d=inkOf(currentId); d.strokes=d.strokes.filter(k=>!h.strokes.has(k));
