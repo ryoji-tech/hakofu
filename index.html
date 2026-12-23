@@ -300,8 +300,8 @@ const FINGER_KEY = 'hakofu-finger'; // 端末ごとの設定（社外ペンは�
 const SECTIONS = [
   ['intro','Min','OC'],
   ...[1,2,3].map(n=>[`${n}A`,`${n}B`,`${n}C`]),
-  ['D','Theme','UP','落ちC'],
-  ['inter','bridge','break','RAP','EDM','outro','Ending','キメ'],
+  ['D','Theme','UP','OCHI C'],
+  ['inter','bridge','break','RAP','EDM','outro','Ending','KIME'],
 ];
 const MARKS = ['v','W','WW','.','o','@--','BRE','UP','STOP','DA—N','SHU—','KIME'];
 const uid = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -413,7 +413,10 @@ function countLabel(s,row){
   return [full?String(full):(parts.length?'':'0'),...parts].filter(Boolean).join('  ');
 }
 /* Q番号・ネームの既定値・セクションの続きをまとめて出す */
+/* 卓は日本語を表示できないので、前の日本語のセクション名は英語に置き換える（ダッシュはそのまま） */
+const SEC_EN=[['落ちC','OCHI C'],['キメ','KIME']];
 function derive(s){
+  s.rows.forEach(r=>SEC_EN.forEach(([ja,en])=>{ if(r.section?.startsWith(ja)) r.section=en+r.section.slice(ja.length); }));
   const ir=inkRowSet(s); let last=-1;
   s.rows.forEach((r,i)=>{ if(!rowIsBlank(s,r,ir)) last=i; });
   if(s.rows.some(r=>r.end)) last=shownRows(s).length-1;
@@ -484,7 +487,7 @@ function renderRows(){
     /* TEXTのときは直接書ける欄にする（iPadのスクリブルが手書きを文字にする） */
     h+=mode==='text'
       ? `<input class="sec${row.section?'':' blank'}" data-sec aria-label="セクション名" autocomplete="off" value="${esc(row.section)}" placeholder="${secTxt==='↓'?'↓':''}">`
-      : `<button class="sec${row.section?'':' blank'}" data-act="sec" aria-label="セクション名">${secTxt}</button>`;
+      : `<button class="sec${row.section?'':' blank'}" data-act="sec" aria-label="セクション名"${row.section.length>5?' style="font-size:12px;padding:0 1px"':''}>${secTxt}</button>`;
     const nb=barsLabel(s,row);  /* 8小節のままでも「8」を出す */
     h+=`<button class="nbars" data-act="nbars" aria-label="小節数"${nb.length>3?' style="font-size:11px"':''}>${esc(nb)}</button>`;
     h+=barsSvg(s,row);
