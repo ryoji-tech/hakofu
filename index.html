@@ -2463,7 +2463,8 @@ $('lockBtn').onclick=()=>{
 };
 
 /* ───────── MA2用一覧 ─────────
-   Info は「次の整数Qまでの小節数」を段の境目で区切り、半角スペース2つでつなぐ。半端な拍は最後に「/」1本＝1拍。
+   Info は「次の整数Qまでの小節数」を段の境目で区切り、半角スペース2つでつなぐ。
+   段の中で、4小節の区切り（太い線）の途中から数え始めて区切りをまたぐときは、そこでも分ける（区切りから数えるときは 8 や 6 のまま）。半端な拍は最後に「/」1本＝1拍。
    手で直した値は c.ma={name?,info?,infoAuto?}（任意の項目なので移行はいらない）。送り先は s.maSeq。 */
 function maParseNo(s){
   const m=String(s.mNo||'').normalize('NFKC').match(/^\s*[mM]?\s*(\d+)\s*([a-zA-Z](?![a-zA-Z]))?/);
@@ -2477,25 +2478,30 @@ function maLayout(s){
   let last=-1; shown.forEach((r,i)=>{ if(r.end || !rowIsBlank(s,r,ir)) last=i; });
   const rows=[], cues=[]; let at=0;
   shown.slice(0,last+1).forEach((row,ri)=>{
-    const start=at, bars=[];
+    const start=at, bars=[], heads=[at]; let fulls=0;  /* heads＝4小節の区切りの位置（段の頭と太い線） */
     row.bars.forEach(b=>{
       const left=leftBeats(s,b), full=b.beats==null && left.length===barBeats(s,b);
       row.cues.filter(c=>c.barId===b.id && left.includes(c.beat))
         .sort((x,y)=>x.beat-y.beat)
         .forEach(c=>cues.push({c, row:ri, at:at+left.indexOf(c.beat), mid:left.indexOf(c.beat)>0, no:cueInfo[c.id].no, info:cueInfo[c.id]}));
       bars.push({from:at, to:at+left.length, full}); at+=left.length;
+      if(full && ++fulls%4===0) heads.push(at);
     });
-    rows.push({from:start, to:at, bars});
+    rows.push({from:start, to:at, bars, heads});
   });
   return {rows, cues};
 }
 function maSpan(s,layout,from,to){
   const bpb=+s.beatsPerBar||4, parts=[]; let rest=0;
   layout.rows.forEach(r=>{
-    let whole=0, odd=0;  /* whole＝ふつうの小節の中の拍、odd＝端数の小節の拍 */
-    r.bars.forEach(b=>{ const n=Math.max(0,Math.min(to,b.to)-Math.max(from,b.from)); if(b.full) whole+=n; else odd+=n; });
-    const n=Math.floor(whole/bpb); if(n) parts.push(String(n));
-    rest+=whole%bpb+odd;
+    const a=Math.max(from,r.from), b=Math.min(to,r.to); if(b<=a) return;
+    const cut=r.heads.includes(a) ? null : r.heads.find(h=>h>a && h<b);  /* 途中から数え始めたときだけ分ける */
+    (cut==null ? [[a,b]] : [[a,cut],[cut,b]]).forEach(([x,y])=>{
+      let whole=0, odd=0;  /* whole＝ふつうの小節の中の拍、odd＝端数の小節の拍 */
+      r.bars.forEach(bar=>{ const n=Math.max(0,Math.min(y,bar.to)-Math.max(x,bar.from)); if(bar.full) whole+=n; else odd+=n; });
+      const n=Math.floor(whole/bpb); if(n) parts.push(String(n));
+      rest+=whole%bpb+odd;
+    });
   });
   if(rest) parts.push('/'.repeat(rest));
   return parts.join('  ');
