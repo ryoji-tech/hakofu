@@ -150,6 +150,7 @@ html.native-zoom,html.native-zoom *{touch-action:auto!important}
 .nbars{position:absolute;left:95px;top:30px;width:34px;height:36px;border:1.5px solid #111;background:#fff;border-radius:3px;padding:0;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;cursor:pointer;color:#111}
 input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .bars{position:absolute;top:0;left:164px;overflow:visible}
+.sig{position:absolute;top:0;font-size:10px;line-height:12px;font-weight:700;color:#b45309;pointer-events:none;white-space:nowrap}
 .cue{position:absolute;top:13px;width:26px;height:26px;margin-left:-13px;border:2px solid var(--blue);border-radius:50%;background:#fff;color:var(--blue);font-size:12px;font-weight:700;padding:0;line-height:22px;text-align:center;cursor:pointer;touch-action:none;z-index:2}
 .cue::after{content:'';position:absolute;inset:-4px} /* 丸は小さくしても、触れる範囲は前と同じくらいにする */
 .cue.dead{opacity:.35}
@@ -309,7 +310,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const $ = id => document.getElementById(id);
 const clone = o => JSON.parse(JSON.stringify(o));
 
-function newBars(n){ const a=[]; for(let i=0;i<n;i++) a.push({id:uid(),beats:null,off:false}); return a; }
+/* 拍子の切り替えは任意の項目 bar.sig（その小節の拍の数。無ければ曲の拍子）。row.sig は段ごとに選んだ値で、足した小節に引き継ぐ */
+function newBars(n,sig){ const a=[]; for(let i=0;i<n;i++) a.push({id:uid(),beats:null,off:false,...(sig?{sig}:{})}); return a; }
 function newRow(){ return {id:uid(),section:'',bars:newBars(8),cues:[]}; }
 function newSong(){
   const s={id:uid(),mNo:'',title:'',key:'',memberEtc:'',setEtc:'',itemEtc:'',bpm:'',beatsPerBar:4,rows:[]};
@@ -336,7 +338,7 @@ function upInk(d){
 
 /* ───────── 段の計算 ───────── */
 /* 拍の消し方：一部の拍なら bar.cut=[拍の番号]、全部消えたら bar.off=true */
-const barBeats=(s,b)=>b.beats ?? (s.beatsPerBar || 4);
+const barBeats=(s,b)=>b.beats ?? b.sig ?? (s.beatsPerBar || 4);
 const isCut=(b,i)=>b.off || !!b.cut?.includes(i);
 const leftBeats=(s,b)=>[...Array(barBeats(s,b)).keys()].filter(i=>!isCut(b,i));
 function geom(s,row){
@@ -345,14 +347,14 @@ function geom(s,row){
   const g = row.bars.map(b=>{
     const beats=barBeats(s,b);
     const vis=[...Array(beats).keys()].filter(i=>!isCut(b,i));
-    const full=b.beats==null?BAR_W:BAR_W*b.beats/bpb, w=full*vis.length/beats;
+    const full=BAR_W*beats/bpb, w=full*vis.length/beats;  /* 1拍の幅はどの拍子でも同じ */
     const o={b,x,w,beats,vis,hide:!vis.length}; x+=w; return o;
   });
   return {g,width:x};
 }
 function rowIsBlank(s,row,inkRows){
   return !row.end && !row.used && !row.section && row.cues.length===0 && !row.marks?.length && !inkRows.has(row.id) && !row.bars.some(b=>b.note)
-    && row.bars.length===8 && row.bars.every(b=>b.beats==null && !b.off && !b.cut?.length);
+    && row.bars.length===8 && !row.sig && row.bars.every(b=>b.beats==null && !b.sig && !b.off && !b.cut?.length);
 }
 function inkRowSet(s){ return new Set(inkOf(s.id).strokes.map(k=>k.r)); }
 function pad(s){
@@ -367,9 +369,9 @@ const shownRows=s=>{ const i=s.rows.findIndex(r=>r.end); return i<0?s.rows:s.row
 const MARK_IN=4, MARK_GAP=5;  /* 印の書き出しは拍の少し左。となりの印との間 */
 const cueX=(it,beat)=>LEFT+it.x+it.w*(it.vis.indexOf(beat)+0.5)/it.vis.length;
 /* 段が最初の8小節から変わっているか／最初の8小節に戻す */
-const rowChanged=row=>row.bars.length!==8 || row.bars.some(b=>b.beats!=null || b.off || b.cut?.length);
+const rowChanged=row=>row.bars.length!==8 || !!row.sig || row.bars.some(b=>b.beats!=null || b.sig || b.off || b.cut?.length);
 function resetBars(row){
-  const keep=row.bars.filter(b=>b.beats==null).slice(0,8); keep.forEach(b=>{ b.off=false; delete b.cut; });
+  const keep=row.bars.filter(b=>b.beats==null).slice(0,8); keep.forEach(b=>{ b.off=false; delete b.cut; delete b.sig; }); delete row.sig;
   while(keep.length<8) keep.push(...newBars(1));
   const ids=new Set(keep.map(b=>b.id)); row.bars=keep; keepOnBars(row,ids);
 }
@@ -478,7 +480,7 @@ const cueColor=(s,c)=>c.color || s.cueColor || '';
 function renderRows(){
   if(sel) lassoClear();
   const s=song(); pad(s);
-  const {rowInfo,cueInfo,usedMarks}=derive(s); let maxW=0;
+  const {rowInfo,cueInfo,usedMarks}=derive(s); let maxW=0; const sigs=sigLabels(s,{rowInfo});
   const html=shownRows(s).map((row,ri)=>{
     const info=rowInfo[row.id]; const {g,width}=geom(s,row); maxW=Math.max(maxW,width);
     const secTxt=row.section?esc(row.section):(info.cont && !inkInSec(row.id)?'↓':'');
@@ -491,6 +493,7 @@ function renderRows(){
     const nb=barsLabel(s,row);  /* 8小節のままでも「8」を出す */
     h+=`<button class="nbars" data-act="nbars" aria-label="小節数"${nb.length>3?' style="font-size:11px"':''}>${esc(nb)}</button>`;
     h+=barsSvg(s,row);
+    (sigs[row.id]||[]).forEach(([x,n])=>{ h+=`<span class="sig" style="left:${LEFT+x+2}px">${n}拍子</span>`; });
     const byId={}; g.forEach(it=>byId[it.b.id]=it);
     row.cues.forEach(c=>{
       const it=byId[c.barId]; if(!it || !it.vis.includes(c.beat)) return; const ci=cueInfo[c.id]||{};
@@ -1218,7 +1221,7 @@ function shrinkRow(s,row,n){
     const b=row.bars[i], vis=leftBeats(s,b), beat=vis[vis.length-1];
     if(vis.length===1){ row.bars.splice(i); }
     else if(b.cut?.length || b.off){ b.cut=[...(b.cut||[]),beat].sort((p,q)=>p-q); }
-    else b.beats=barBeats(s,b)-1;
+    else{ b.beats=barBeats(s,b)-1; delete b.sig; }
     const gone=c=>c.barId===b.id && (vis.length===1 || c.beat>=beat);
     row.cues=row.cues.filter(c=>!gone(c)); if(row.marks) row.marks=row.marks.filter(c=>!gone(c));
     total--;
@@ -1228,7 +1231,7 @@ function shrinkRow(s,row,n){
 function applyStretch(G,n){
   const s=song(), row=s.rows.find(r=>r.id===G.row); if(!row) return false;
   Object.assign(row,JSON.parse(G.snap));
-  const bpb=s.beatsPerBar||4;
+  const bpb=row.sig||s.beatsPerBar||4;
   if(n>0) addBarsDrag({row,n:Math.min(n,Math.max(0,64-row.bars.length)*bpb),bpb});
   else if(n<0) shrinkRow(s,row,-n);
   return true;
@@ -1551,7 +1554,7 @@ function scratchHits(p,rid,tops,u=1){
 function extendBars(s,G){
   const p=G.p; if(locked || p.length<4) return null;
   const row=s.rows.find(r=>r.id===G.row); if(!row) return null;
-  const {width}=geom(s,row), endX=LEFT+width, bpb=s.beatsPerBar||4, bw=BAR_W/bpb;
+  const {width}=geom(s,row), endX=LEFT+width, bpb=row.sig||s.beatsPerBar||4, bw=BAR_W/(s.beatsPerBar||4);
   const x0=p[0], y0=p[1], x1=p[p.length-2], y1=p[p.length-1], dx=x1-x0;
   if(x0<endX-24 || x0>endX+40 || (x0+x1)/2<=endX || Math.abs(y0-LINE_Y)>26 || dx<bw*0.6 || Math.abs(y1-y0)>Math.max(10,dx*0.42)) return null;
   let len=0; for(let i=2;i<p.length;i+=2) len+=Math.hypot(p[i]-p[i-2],p[i+1]-p[i-1]);
@@ -1576,9 +1579,9 @@ function normalizeTail(row,bpb){
   }
   const last=row.bars[row.bars.length-1];
   if(last && plainPart(last) && last.beats>=bpb){
-    let left=last.beats-bpb, base=bpb; last.beats=null;
+    let left=last.beats-bpb, base=bpb; last.beats=null; if(row.sig) last.sig=row.sig; else delete last.sig;
     while(left>0){
-      const n=Math.min(left,bpb), nb={id:uid(),beats:n===bpb?null:n,off:false};
+      const n=Math.min(left,bpb), nb={id:uid(),beats:n===bpb?null:n,off:false,...(n===bpb && row.sig?{sig:row.sig}:{})};
       const mv=c=>{ if(c.barId===last.id && c.beat>=base && c.beat<base+n){ c.barId=nb.id; c.beat-=base; } };
       row.cues.forEach(mv); row.marks?.forEach(mv); row.bars.push(nb); base+=n; left-=n;
     }
@@ -1998,10 +2001,35 @@ function parseAdd(raw){
 }
 /* 段を「小節＋端数の拍」にする。残る小節のQは残し、端数は段の最後に置く */
 const barsLabel=(s,row)=>countLabel(s,row).replace(/\s+/g,'');
-const barsShape=row=>JSON.stringify(row.bars.map(b=>[b.beats,!!b.off,b.cut||0]));
+const barsShape=row=>JSON.stringify(row.bars.map(b=>[b.beats,!!b.off,b.cut||0,b.sig||0]));
+/* 拍子を変える。at が null なら段ぜんぶ、数字ならその小節。曲の拍子と同じ値なら指定を外す */
+function setSig(s,row,at,n){
+  const own=n===(s.beatsPerBar||4)?0:n;
+  const bars=at==null?row.bars:[row.bars[at]];
+  bars.forEach(b=>{
+    if(!b || b.beats!=null) return;  /* 端数の拍（//）はそのまま */
+    if(own) b.sig=own; else delete b.sig;
+    const len=barBeats(s,b);  /* 短くなったら、はみ出るQと印は最後の拍に寄せる */
+    [...row.cues,...(row.marks||[])].forEach(c=>{ if(c.barId===b.id && c.beat>=len) c.beat=len-1; });
+    if(b.cut) b.cut=b.cut.filter(i=>i<len);
+  });
+  if(at==null){ if(own) row.sig=own; else delete row.sig; }
+}
+/* 拍子が変わる所に出す表示 {段のid:[[x,拍の数]]}。使っていない後ろの段には出さない */
+function sigLabels(s,info){
+  const out={}; let cur=s.beatsPerBar||4;
+  shownRows(s).forEach(row=>{
+    if(info.rowInfo[row.id]?.idle && !row.sig && !row.bars.some(b=>b.sig)) return;
+    geom(s,row).g.forEach(it=>{
+      if(it.hide || it.b.beats!=null || it.beats===cur) return;
+      cur=it.beats; (out[row.id] ||= []).push([it.x,cur]);
+    });
+  });
+  return out;
+}
 function setBars(row,full,beats){
   const keep=row.bars.filter(b=>b.beats==null).slice(0,full); keep.forEach(b=>{ b.off=false; delete b.cut; });
-  if(keep.length<full) keep.push(...newBars(full-keep.length));
+  if(keep.length<full) keep.push(...newBars(full-keep.length,row.sig));
   const old=row.bars.filter(b=>b.beats!=null);
   beats.forEach((n,i)=>keep.push(old[i]?.beats===n ? old[i] : {id:uid(),beats:n,off:false}));
   const ids=new Set(keep.map(b=>b.id)); row.bars=keep; keepOnBars(row,ids);
@@ -2014,13 +2042,30 @@ function openBars(row){
     <div class="fld">端数の拍があるときや17小節以上は、ここに入力（例：2// は2小節と2拍）<input type="text" id="nbIn" value="${esc(now)}" inputmode="decimal" enterkeyhint="done" autocomplete="off"></div>
     <div class="chips"><button class="chip" data-beat>／ 1拍足す</button><button class="chip" data-clear>入力を消す</button></div>
     <p id="nbPrev" style="margin:6px 0 0;font-weight:700;min-height:1.5em"></p>
+    <div class="fld">拍子（押すとすぐ変わります。曲の拍子は ${s.beatsPerBar||4}）</div>
+    <div class="chips" id="sigAt"><button class="chip on" data-at="">段ぜんぶ</button>${row.bars.map((b,i)=>b.beats==null?`<button class="chip" data-at="${i}">${i+1}小節目</button>`:'').join('')}</div>
+    <div class="chips" id="sigNum">${[2,3,4,5,6,7,8,9].map(n=>`<button class="chip" data-sig="${n}">${n}拍子</button>`).join('')}</div>
     <p style="margin:6px 0 0;font-size:13px;color:#5a6170">数字を押しても閉じません（拍を足してから「決定」）。短くすると、なくなる小節のQも消えます（「元に戻す」で戻せます）。</p>
     <div class="chips" style="margin-top:10px"><button class="chip" data-ins="above">＋ 上に段を入れる</button><button class="chip" data-ins="below">＋ 下に段を入れる</button></div>
     <div class="acts"><button class="btn" id="nbNo">やめる</button><button class="btn" id="nbEnd">${row.end?'ENDを外す':'END（この段で曲が終わる）'}</button><button class="btn main" id="nbOk">決定</button></div>`,
   el=>{
     const inp=el.querySelector('#nbIn');
     inp.addEventListener('input',()=>{ const v=fix9(inp.value); if(v!==inp.value) inp.value=v; });
+    let at=null;
+    const sigNow=()=>{
+      const list=(at==null?row.bars:[row.bars[at]]).filter(b=>b && b.beats==null).map(b=>barBeats(s,b));
+      el.querySelectorAll('[data-sig]').forEach(b=>b.classList.toggle('on',list.length>0 && list.every(n=>n===+b.dataset.sig)));
+      el.querySelectorAll('[data-at]').forEach(b=>b.classList.toggle('on',b.dataset.at===(at==null?'':String(at))));
+    };
+    el.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>{ at=b.dataset.at===''?null:+b.dataset.at; sigNow(); });
+    el.querySelectorAll('[data-sig]').forEach(b=>b.onclick=()=>{
+      const next=JSON.parse(JSON.stringify(row)); setSig(s,next,at,+b.dataset.sig);
+      if(JSON.stringify(next)===JSON.stringify(row)) return;
+      pushUndo(); setSig(s,row,at,+b.dataset.sig); row.used=true; saveSong(); renderRows(); sigNow();
+    });
+    sigNow();
     const apply=v=>{
+      if(!String(v).trim() && !now){ closeSheet(false); renderRows(); return; }  /* 拍子だけ変えたときは、そのまま閉じる */
       const r=parseAdd(String(v).replace(/／/g,'/'));
       if(!r || r.full>64){ inp.style.borderColor='#d9381e'; return; }
       closeSheet(false);
@@ -2079,7 +2124,7 @@ function openPlus(row){
     const inp=el.querySelector('#addIn');
     el.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; inp.value=(inp.value.trim()+(inp.value.trim()?' ':'')+v); });
     const go=()=>{ const r=parseAdd(inp.value); if(!r){ el.querySelector('#addErr').textContent='「1」「1 //」「//」のように入れてください'; return; }
-      pushUndo(); row.bars.push(...newBars(r.full)); r.beats.forEach(n=>row.bars.push({id:uid(),beats:n,off:false})); saveSong(); closeSheet(false); renderRows(); };
+      pushUndo(); row.bars.push(...newBars(r.full,row.sig)); r.beats.forEach(n=>row.bars.push({id:uid(),beats:n,off:false})); saveSong(); closeSheet(false); renderRows(); };
     el.querySelector('#addOk').onclick=go; el.querySelector('#addCancel').onclick=()=>closeSheet(false);
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
   });
@@ -2429,11 +2474,11 @@ function maLayout(s){
   shown.slice(0,last+1).forEach((row,ri)=>{
     const start=at, bars=[], heads=[at]; let fulls=0;  /* heads＝4小節の区切りの位置（段の頭と太い線） */
     row.bars.forEach(b=>{
-      const left=leftBeats(s,b), full=b.beats==null && left.length===barBeats(s,b);
+      const left=leftBeats(s,b), full=b.beats==null && left.length===barBeats(s,b), len=barBeats(s,b);
       row.cues.filter(c=>c.barId===b.id && left.includes(c.beat))
         .sort((x,y)=>x.beat-y.beat)
         .forEach(c=>cues.push({c, row:ri, at:at+left.indexOf(c.beat), mid:left.indexOf(c.beat)>0, no:cueInfo[c.id].no, info:cueInfo[c.id]}));
-      bars.push({from:at, to:at+left.length, full}); at+=left.length;
+      bars.push({from:at, to:at+left.length, full, len}); at+=left.length;
       if(full && ++fulls%4===0) heads.push(at);
     });
     rows.push({from:start, to:at, bars, heads});
@@ -2441,15 +2486,16 @@ function maLayout(s){
   return {rows, cues};
 }
 function maSpan(s,layout,from,to){
-  const bpb=+s.beatsPerBar||4, parts=[]; let rest=0;
+  const parts=[]; let rest=0;
   layout.rows.forEach(r=>{
     const a=Math.max(from,r.from), b=Math.min(to,r.to); if(b<=a) return;
     const cut=r.heads.includes(a) ? null : r.heads.find(h=>h>a && h<b);  /* 途中から数え始めたときだけ分ける */
     (cut==null ? [[a,b]] : [[a,cut],[cut,b]]).forEach(([x,y])=>{
-      let whole=0, odd=0;  /* whole＝ふつうの小節の中の拍、odd＝端数の小節の拍 */
-      r.bars.forEach(bar=>{ const n=Math.max(0,Math.min(y,bar.to)-Math.max(x,bar.from)); if(bar.full) whole+=n; else odd+=n; });
-      const n=Math.floor(whole/bpb); if(n) parts.push(String(n));
-      rest+=whole%bpb+odd;
+      const whole={}; let odd=0;  /* whole＝ふつうの小節の中の拍（拍子ごと）、odd＝端数の小節の拍 */
+      r.bars.forEach(bar=>{ const n=Math.max(0,Math.min(y,bar.to)-Math.max(x,bar.from)); if(bar.full) whole[bar.len]=(whole[bar.len]||0)+n; else odd+=n; });
+      let count=0; for(const [len,n] of Object.entries(whole)){ count+=Math.floor(n/len); rest+=n%len; }
+      if(count) parts.push(String(count));
+      rest+=odd;
     });
   });
   if(rest) parts.push('/'.repeat(rest));
@@ -2457,6 +2503,7 @@ function maSpan(s,layout,from,to){
 }
 function maList(s){
   const L=maLayout(s), {offset}=maParseNo(s), seen={};
+  const mixed=s.rows.some(r=>r.bars.some(b=>b.sig));
   const isInt=v=>/^\d+$/.test(v);
   let prev=-Infinity;
   const list=L.cues.map((x,i)=>{
@@ -2485,7 +2532,7 @@ function maList(s){
     const name=over.name ?? autoName, info=noInfo?'':over.info ?? autoInfo;
     if(!noInfo && over.info!==undefined && over.infoAuto!==autoInfo) warn.push(`自動の値が変わりました（今の自動：${autoInfo||'なし'}）`);
     if(/["\r\n]/.test(name+info)) warn.push('" は卓に送れません');
-    return {id:x.c.id, q, ok:!!m, decimal, name, info, autoName, autoInfo, warn,
+    return {id:x.c.id, q, ok:!!m, decimal, name, info, autoName, autoInfo, warn, beats:next && over.info===undefined && mixed ? next.at-x.at : 0,
       noInfo, handName:over.name!==undefined, handInfo:!noInfo && over.info!==undefined,
       onlyIfEmpty:!base && over.name===undefined};  /* 自動の「.」は卓の名前が空のときだけ */
   });
@@ -2553,7 +2600,7 @@ const MA_KEYS=['1','2','3','4','5','6','7','8','9','0','/','区切り','⌫','�
 function maFileData(list){
   return JSON.stringify({format:'hakofu-ma', version:1, songs:list.map(s=>({
     mNo:s.mNo||'', title:s.title||'', seq:maSeqOf(s),
-    cues:maList(s).filter(x=>x.ok).map(x=>({q:x.q, name:x.name.replace(/[—―–]/g,'-'),  /* 長い横線は卓で崩れないように - にする */ info:x.info, onlyIfEmpty:x.onlyIfEmpty}))
+    cues:maList(s).filter(x=>x.ok).map(x=>({q:x.q, name:x.name.replace(/[—―–]/g,'-'),  /* 長い横線は卓で崩れないように - にする */ info:x.info, onlyIfEmpty:x.onlyIfEmpty, ...(x.beats?{beats:x.beats}:{})}))
   }))},null,1);
 }
 const maSeqOk=v=>/^[1-9]\d{0,4}$/.test(v);
@@ -2703,6 +2750,7 @@ function drawRowPdf(g,s,row,ri,info){
     drawLine(g,x,y-T,x,y+T,'#000',1.1,(it.b.beats!=null||it.b.cut?.length)?[3,3]:null);
     if(it.b.note) drawText(g,it.b.note,LEFT+it.x+2,y+9,10,'#333');
   });
+  (info.sigs?.[row.id]||[]).forEach(([x,n])=>drawText(g,`${n}拍子`,LEFT+x+2,y-34,10,'#000','left',0,true));
   if(row.end){
     const x=LEFT+width;
     drawLine(g,x-5,y-T,x-5,y+T,'#000',1.1);
@@ -2763,7 +2811,7 @@ function drawHeadPdf(g,s,strokes,page,pages){
 }
 function pdfPages(s){
   pad(s);
-  const info=derive(s), strokes=inkOf(s.id).strokes, ir=inkRowSet(s);
+  const info=derive(s), strokes=inkOf(s.id).strokes, ir=inkRowSet(s); info.sigs=sigLabels(s,info);
   const rows=shownRows(s), ended=rows.some(r=>r.end);
   let used=0; rows.forEach((r,i)=>{ if(!rowIsBlank(s,r,ir)) used=i+1; });
   const pages=Math.max(1,Math.ceil(used/PDF_ROWS));
