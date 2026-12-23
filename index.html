@@ -146,6 +146,7 @@ html.native-zoom,html.native-zoom *{touch-action:auto!important}
 .rno{position:absolute;left:4px;top:30px;width:32px;height:36px;border:0;background:transparent;color:var(--mute);font-size:13px;cursor:pointer;border-radius:8px}
 .sec{position:absolute;left:38px;top:30px;width:54px;height:36px;border:1.5px solid #111;background:#fff;border-radius:3px;font-size:15px;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 4px}
 .sec.blank{border-color:#c9cdd4;color:var(--mute)}
+.sec.blank.cont,.sec.blank.cont::placeholder{color:#000}  /* 続きの↓は黒 */
 /* 段の小節数のマス。入れた数の小節になる */
 .nbars{position:absolute;left:95px;top:30px;width:34px;height:36px;border:1.5px solid #111;background:#fff;border-radius:3px;padding:0;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;cursor:pointer;color:#111}
 input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
@@ -488,8 +489,8 @@ function renderRows(){
     h+=`<button class="rno" data-act="rowmenu" aria-label="${ri+1}段目のメニュー">${ri+1}</button>`;
     /* TEXTのときは直接書ける欄にする（iPadのスクリブルが手書きを文字にする） */
     h+=mode==='text'
-      ? `<input class="sec${row.section?'':' blank'}" data-sec aria-label="セクション名" autocomplete="off" value="${esc(row.section)}" placeholder="${secTxt==='↓'?'↓':''}">`
-      : `<button class="sec${row.section?'':' blank'}" data-act="sec" aria-label="セクション名"${row.section.length>5?' style="font-size:12px;padding:0 1px"':''}>${secTxt}</button>`;
+      ? `<input class="sec${row.section?'':' blank'}${secTxt==='↓'?' cont':''}" data-sec aria-label="セクション名" autocomplete="off" value="${esc(row.section)}" placeholder="${secTxt==='↓'?'↓':''}">`
+      : `<button class="sec${row.section?'':' blank'}${secTxt==='↓'?' cont':''}" data-act="sec" aria-label="セクション名"${row.section.length>5?' style="font-size:12px;padding:0 1px"':''}>${secTxt}</button>`;
     const nb=barsLabel(s,row);  /* 8小節のままでも「8」を出す */
     h+=`<button class="nbars" data-act="nbars" aria-label="小節数"${nb.length>3?' style="font-size:11px"':''}>${esc(nb)}</button>`;
     h+=barsSvg(s,row);
