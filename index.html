@@ -24,12 +24,13 @@ input{font:inherit;font-size:16px}
 <body>
 
 <style>
-/* 道具バーは常に2段で同じ高さ（ツールの切り替えや保存状況の文字で下の画面がずれないように） */
+/* 道具バーは2段。「Q・印」のときだけ印の段が下に増える（増えた分はスクロールで合わせて、下の画面がずれないようにする） */
+html,body{overflow-anchor:none}
 .bar{position:sticky;top:0;z-index:20;background:#1b1e24;color:#fff;display:flex;flex-direction:column;gap:6px;padding:8px max(2vw,10px)}
 .bar .line{display:flex;gap:8px;align-items:center;height:50px;overflow-x:auto;overflow-y:hidden}
 .bar .line>*{flex:none}
-.bar .line.marking{height:auto;min-height:50px;overflow:visible}
-.bar .line.marking>#markOpts{flex:0 1 auto;min-width:0;border-radius:22px}
+.bar .line.marking{height:auto;min-height:50px;overflow:visible;flex-wrap:wrap}
+.bar .line.marking>#markOpts{order:9;flex:0 1 100%;min-width:0;border-radius:22px}
 .bar .end{margin-left:auto}
 /* ロック中：手書きの書き消しだけ。段・Q・セクション名・曲の編集はできない */
 #lockBtn.on{background:#ffd54a;color:#111;font-weight:700}
@@ -58,8 +59,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 <div class="bar" id="toolbar">
   <div class="line">
   <div class="grp" role="group" aria-label="モード">
-    <button class="tb" data-mode="q">◯ Qを置く</button>
-    <button class="tb" data-mode="mark">v 印</button>
+    <button class="tb" data-mode="q">◯ Q・印</button>
     <button class="tb" data-mode="layout">⇔ 譜割り</button>
     <button class="tb" data-mode="pen">✎ ペン</button>
     <button class="tb" data-mode="text">あ TEXT</button>
@@ -568,8 +568,7 @@ function renderTimes(){
 }
 const HINTS={
   layout:'Qも印も手書きも入りません。セクション名と小節数の枠をタップして直せます。ペンで斜線を引くと小節・拍が消え、小節の終わりから右へ引っ張ると増えます。段の終わりを長押しして左右に引いても増減できます。',
-  mark:'上で印を選んで、拍の位置をタップすると、段の線の下に置けます。ペンで斜線を引くと小節・拍が消え、小節の終わりの点線から右へ引っ張ると増えます。同じ印をもう一度タップすると消えます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（MA2の一覧に出ます）。薄い色の印は、Qから遠いのでネームに入りません。',
-  q:'ペンで小節の上に斜線を引くと、その小節（細い斜線なら、その拍）を消せます。拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。丸のすぐ上をタップすると、右上に×（クロスフェード）が付きます（もう一度で外れます）。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
+  q:'拍の目盛りのあいだをタップすると、段の線より上ならQの丸、線より下なら上で選んだ印が置けます。同じ印をもう一度タップすると消え、引っ張ると動かせます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（薄い色の印は入りません）。ペンで小節の上に斜線を引くと、その小節（細い斜線なら、その拍）を消せます。丸をタップでネーム入力、ドラッグで移動。丸のすぐ上をタップすると、右上に×（クロスフェード）が付きます（もう一度で外れます）。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
   text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
   pen:'箱譜と上の欄に、手書きのまま書けます。小節の終わりの点線からペンで右へ引っ張ると、小節が増えます。小節の上に斜線を1本引くと、その小節を消せます。細い斜線なら、その拍だけ消せます（「元に戻す」で戻せます）。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
   erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
@@ -654,6 +653,7 @@ function moveMark(G){
   pad(s); saveSong();
 }
 function renderMode(){
+  const bar=$('markOpts').closest('.bar'), barH=bar.offsetHeight;  /* 何か出し入れする前の高さ */
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
   document.querySelector('[data-mode=erase]').dataset.stay=eraseStay?'1':'';
   const sc=$('score'); sc.className='score m-'+mode+(fingerDraw?' finger':'');
@@ -668,13 +668,14 @@ function renderMode(){
   if(!LASSO_MODES.includes(mode) || locked) lasso=false;
   /* ボタンは1つ。ペンのときは色の並びの中、Q・印のときは別の枠に置く */
   $(mode==='pen'?'penOpts':'lassoGrp').appendChild($('lassoBtn'));
-  $('lassoGrp').style.display=(!locked && (mode==='q'||mode==='mark'))?'flex':'none';
+  $('lassoGrp').style.display=(!locked && mode==='q')?'flex':'none';
   $('lassoBtn').classList.toggle('on',lasso); $('lassoBtn').setAttribute('aria-pressed',lasso); $('lassoBtn').style.display=locked?'none':'';
   if(!lasso) lassoReset();
   $('hint').textContent=HINTS[mode];
-  $('markOpts').style.display=mode==='mark'?'flex':'none';
-  $('markOpts').parentElement.classList.toggle('marking',mode==='mark');
-  if(mode==='mark') renderMarkOpts();
+  const marking=mode==='q' && !locked;  /* 印は「Q・印」で、段の線より下をタップして置く */
+  $('markOpts').style.display=marking?'flex':'none';
+  $('markOpts').parentElement.classList.toggle('marking',marking);
+  if(marking) renderMarkOpts();
   const drawing=mode==='pen'||mode==='erase';
   const a=document.activeElement; if(drawing && a && a.closest?.('#head')) a.blur();
   if(drawing) window.getSelection()?.removeAllRanges();
@@ -685,11 +686,11 @@ function renderMode(){
   $('wrap').classList.toggle('locked',locked); $('tabs').classList.toggle('locked',locked);
   document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked && b.dataset.mode!=='pen' && b.dataset.mode!=='erase');
   const lb=$('lockBtn'); lb.classList.toggle('on',locked); lb.textContent=locked?'🔒 ロック中':'🔓 ロック'; lb.setAttribute('aria-pressed',locked);
-  $('sortBtn').style.display=(locked||drawing||mode==='mark')?'none':'';  /* 手書き中は、2段目に収まるように隠す */
-  ['lockBtn','pdfBtn','maBtn','menuBtn'].forEach(id=>$(id).style.display=mode==='mark'?'none':'');  /* 印のときは、印のボタンを全部出す */
+  $('sortBtn').style.display=(locked||drawing)?'none':'';  /* 手書き中は、2段目に収まるように隠す */
   $('scratchGrp').style.display=(mode==='pen'||(mode==='q' && !locked))?'flex':'none';
   if(locked) $('hint').textContent='ロック中です。手書きを書く・消すことだけできます。小節・Q・セクション名・上の欄の文字・曲は変わりません。もう一度「ロック中」を押すと解除します。';
   $('wrap').classList.toggle('texting',mode==='text');
+  const d=bar.offsetHeight-barH; if(d && window.scrollY>0) window.scrollBy(0,d);
 }
 function renderAll(){ renderTabs(); renderHead(); renderRows(); renderMode(); }
 
@@ -1071,7 +1072,7 @@ function samples(e){
 function rowElAtY(y){ for(const el of document.querySelectorAll('.row')){ if(y>=el.offsetTop && y<el.offsetTop+el.offsetHeight) return el; } return null; }
 /* ───────── 囲んでコピー（ペン・Qを置く・印のモード） ─────────
    手書きの線と印を丸で囲んで選ぶ。コピーしたあと、貼りたい拍をタップすると、いちばん左のものがその拍に来る。Qは対象外 */
-const LASSO_MODES=['pen','q','mark'];
+const LASSO_MODES=['pen','q'];
 let lasso=false, sel=null, clip=null;  /* sel={strokes:Set, marks:Set(id)} */
 function selBar(html,handlers){
   let b=$('selBar');
@@ -1167,8 +1168,6 @@ let gesture=null, lastPT='mouse';
 ['touchstart','touchmove'].forEach(type=>sc.addEventListener(type,e=>{
   if(mode==='q'){
     if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
-  }else if(mode==='mark'){
-    if(type==='touchstart' && e.target.closest?.('button,input')) return;
   }else if(mode==='layout'){
     if(type==='touchstart' && e.target.closest?.('button:not(.cue),input')) return;
   }else if(mode!=='pen' && mode!=='erase') return;
@@ -1191,7 +1190,7 @@ const HOLD_MS=350;
 function cancelHold(){ if(barHold){ clearTimeout(barHold.timer); barHold=null; } }
 function armHold(e){
   cancelHold();
-  if(locked || (mode!=='pen' && mode!=='q' && mode!=='mark' && mode!=='layout') || e.target.closest?.('button,input')) return;
+  if(locked || (mode!=='pen' && mode!=='q' && mode!=='layout') || e.target.closest?.('button,input')) return;
   const p=pt(e), el=rowElAtY(p.y); if(!el) return;
   const row=rowOf(el); if(!row) return;
   const {width}=geom(song(),row), x=p.x-LEFT;
@@ -1275,7 +1274,7 @@ sc.addEventListener('pointerdown',e=>{
     if(e.pointerType!=='touch'){ e.preventDefault(); try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
     return;
   }
-  if(mode==='mark' && !locked && !e.target.closest('button,input')){
+  if(mode==='q' && !locked && !e.target.closest('button,input')){
     const rowEl=e.target.closest('.row'), el=rowEl && markAt(rowEl,e);
     const row=el && rowOf(rowEl), m=row?.marks?.find(k=>k.id===el.dataset.cue);
     const it=m && geom(song(),row).g.find(it=>it.b.id===m.barId);
@@ -1295,8 +1294,9 @@ sc.addEventListener('pointerdown',e=>{
   if(e.target.closest(mode==='layout'?'button:not(.cue)':'button')) return;
   const rowEl=e.target.closest('.row'); if(!rowEl) return;
   if(mode==='layout') gesture={type:'tapl',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
-  if(mode==='mark') gesture={type:'tapm',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
-  if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
+  /* Q・印：段の線より下は印、上はQ */
+  if(mode==='q' && p.y-rowEl.offsetTop>=LINE_Y) gesture={type:'tapm',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
+  else if(mode==='q') gesture={type:'tapq',pid:e.pointerId,rowEl,sx:e.clientX,sy:e.clientY,x:p.x,dead:false,pt:e.pointerType,path:[p.x,p.y]};
   if(gesture && e.pointerType==='pen'){ try{ sc.setPointerCapture(e.pointerId); }catch(_){} }
 });
 sc.addEventListener('pointermove',e=>{
