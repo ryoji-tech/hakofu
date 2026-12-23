@@ -153,6 +153,7 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .cue{position:absolute;top:13px;width:26px;height:26px;margin-left:-13px;border:2px solid var(--blue);border-radius:50%;background:#fff;color:var(--blue);font-size:12px;font-weight:700;padding:0;line-height:22px;text-align:center;cursor:pointer;touch-action:none;z-index:2}
 .cue::after{content:'';position:absolute;inset:-4px} /* 丸は小さくしても、触れる範囲は前と同じくらいにする */
 .cue.dead{opacity:.35}
+.xf{position:absolute;top:5px;margin-left:7px;font-size:15px;line-height:15px;font-weight:700;color:var(--blue);pointer-events:none}  /* クロスフェードの × */
 .cue.long{font-size:9.5px}
 .cue.drag{background:var(--hl);z-index:5}
 /* 段の線の下に置く印（v や W）。Qの下から次のQまでの印が、そのQのネームになる */
@@ -299,7 +300,7 @@ const FINGER_KEY = 'hakofu-finger'; // 端末ごとの設定（社外ペンは�
 const SECTIONS = [
   ['intro','Min','OC'],
   ...[1,2,3].map(n=>[`${n}A`,`${n}B`,`${n}C`]),
-  ['D','Theme','UP'],
+  ['D','Theme','UP','落ちC'],
   ['inter','bridge','break','RAP','EDM','outro','Ending','キメ'],
 ];
 const MARKS = ['v','W','WW','.','o','@--','BRE','UP','STOP','DA—N','SHU—','KIME'];
@@ -492,6 +493,7 @@ function renderRows(){
       const x=cueX(it,c.beat);
       const cc=cueColor(s,c);
       h+=`<button class="cue${ci.dead?' dead':''}${String(ci.no).length>3?' long':''}" data-cue="${c.id}" style="left:${x}px${cc?`;color:${esc(cc)};border-color:${esc(cc)}`:''}">${esc(ci.no)}</button>`;
+      if(c.xf) h+=`<span class="xf" style="left:${x}px${cc?`;color:${esc(cc)}`:''}">×</span>`;
       if(c.name) h+=`<span class="cname" style="left:${x+16}px">${esc(c.name)}</span>`;
     });
     (row.marks||[]).forEach(k=>{
@@ -566,7 +568,7 @@ function renderTimes(){
 const HINTS={
   layout:'Qも印も手書きも入りません。セクション名と小節数の枠をタップして直せます。ペンで斜線を引くと小節・拍が消え、小節の終わりから右へ引っ張ると増えます。段の終わりを長押しして左右に引いても増減できます。',
   mark:'上で印を選んで、拍の位置をタップすると、段の線の下に置けます。ペンで斜線を引くと小節・拍が消え、小節の終わりの点線から右へ引っ張ると増えます。同じ印をもう一度タップすると消えます。Qから2小節以内（次のQの手前まで）の印が、そのQのネームになります（MA2の一覧に出ます）。薄い色の印は、Qから遠いのでネームに入りません。',
-  q:'ペンで小節の上に斜線を引くと、その小節（細い斜線なら、その拍）を消せます。拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
+  q:'ペンで小節の上に斜線を引くと、その小節（細い斜線なら、その拍）を消せます。拍の目盛りのあいだをタップすると、その拍にQの丸が置かれます。丸をタップでネーム入力、ドラッグで移動。丸のすぐ上をタップすると、右上に×（クロスフェード）が付きます（もう一度で外れます）。上の「ぐるぐる消し」がオンのときは、丸の上をペンで何度もこすると消えます。',
   text:'上の欄と段の左のセクション名の枠にApple Pencilで書くと、iPadが文字に変換します（設定の「スクリブル」がオンのとき）。タップすればキーボードでも入力できます。日本語を書くときは、キーボードを日本語に（英語のままだと英語に変換されます）。',
   pen:'箱譜と上の欄に、手書きのまま書けます。小節の終わりの点線からペンで右へ引っ張ると、小節が増えます。小節の上に斜線を1本引くと、その小節を消せます。細い斜線なら、その拍だけ消せます（「元に戻す」で戻せます）。上の「ぐるぐる消し」がオンのときは、書いた線やQの丸の上を何度もこすると消えます。指1本でスクロール、2本指で拡大できます（「指・社外ペン」がオンのときは、移動も2本指）。社外品のペンで書けないときは「指・社外ペン」。',
   erase:'消したい線やQの丸をなぞると、まるごと消えます。セクション名を消すと「TEXT」に切り替わり、そのまま書き直せます。消し終わって離すと直前のツールに戻ります。上の欄は、線に当たれば線が消え、当たらなければ文字が空になります（「元に戻す」で戻せます）。'
@@ -1375,13 +1377,14 @@ function endGesture(e,cancel){
   }else if(G.type==='erase'){ if(G.did){ saveInk(); drawMemos(); if(G.cued||G.sec) saveSong(); renderRows(); if(G.sec) textAfterErase(); else backFromErase(); } }
   else if(G.type==='cue'){
     G.el.classList.remove('drag');
+    if(!cancel && !G.moved && toggleXf(G.path)){ if(deferred){ deferred=false; renderAll(); } return; }
     if(cancel){ renderRows(); }
     else if(G.moved){
       const row=rowOf(G.rowEl); const c=row.cues.find(c=>c.id===G.cueId);
       if(c && G.to){ pushUndo(); c.barId=G.to.bar.id; c.beat=G.to.beat; saveSong(); }
       renderRows();
     }else openCue(G.cueId);
-  }else if(G.type==='tapq'){ if(!cancel && !G.dead) addCue(G.rowEl,G.x); }
+  }else if(G.type==='tapq'){ if(!cancel && !G.dead && !toggleXf(G.path)) addCue(G.rowEl,G.x); }
   else if(G.type==='tapm'){ if(!cancel && !G.dead) putMark(G.rowEl,G.x); }
   else if(G.type==='mk'){
     if(!cancel && !G.moved) putMark(G.rowEl,G.x);  /* 動かさなければ、今まで通りのタップ */
@@ -1395,6 +1398,17 @@ sc.addEventListener('pointercancel',e=>endGesture(e,true));
 
 /* 「Qを置く」のぐるぐる消しはペン（とマウス）だけ。指の動きはスクロールに使う */
 function canScratch(G){ return scratchErase && (G.pt==='pen' || G.pt==='mouse'); }
+/* 「Qを置く」で丸のすぐ上（右上より）をタップしたら、クロスフェードの × を付ける／外す。p＝触れ始めの位置 */
+function toggleXf(p){
+  if(locked || !p) return false;
+  const el=[...document.querySelectorAll('#rows .cue')].find(el=>{
+    const dx=p[0]-parseFloat(el.style.left), dy=p[1]-el.closest('.row').offsetTop;
+    return dx>=-15 && dx<=22 && dy>=-10 && dy<17;
+  });
+  if(!el) return false;
+  const c=rowOf(el.closest('.row'))?.cues.find(c=>c.id===el.dataset.cue); if(!c) return false;
+  pushUndo(); if(c.xf) delete c.xf; else c.xf=true; saveSong(); renderRows(); return true;
+}
 function addCue(rowEl,x){
   const row=rowOf(rowEl); const t=snapQ(row,x); if(!t) return;
   const same=row.cues.find(c=>c.barId===t.bar.id && c.beat===t.beat);
@@ -1766,7 +1780,8 @@ function pinchFrame(){
 function endPinch(){
   const P=pinch; if(!P) return; pinch=null; cancelAnimationFrame(P.req);
   $('page').style.willChange='';
-  const fit=P.min<1 && P.z<P.min*1.1;  /* 下限の近くで離したら、紙1枚の大きさに合わせる */
+  /* 縮めて下限の近くで離したら、紙1枚の大きさに合わせて先頭を見せる。移動しただけのときは、その場所のまま */
+  const fit=P.min<1 && P.z<P.min*1.1 && P.z<P.z0*0.95;
   zoom=fit ? P.min : Math.abs(P.z-1)<0.05 ? 1 : P.z;
   const q=place(P,zoom);
   applyZoom();
@@ -1791,7 +1806,10 @@ $('wrap').addEventListener('touchmove',e=>{
     if(Math.hypot(p.x-two.x,p.y-two.y)<14 && Math.abs(p.d-two.d)<14) return; // 少し触れただけでは動かさない
     startPinch(p);
   }
-  pinch.z=Math.max(pinch.min,Math.min(3,pinch.z0*p.d/pinch.d)); pinch.mx=p.x; pinch.my=p.y;
+  /* 間隔が6%より大きく変わるまでは移動だけ（揺れで大きさが変わると、かくつく） */
+  if(!pinch.zooming && Math.abs(p.d/pinch.d-1)>0.06){ pinch.zooming=true; pinch.d*=p.d>pinch.d?1.06:0.94; }
+  if(pinch.zooming) pinch.z=Math.max(pinch.min,Math.min(3,pinch.z0*p.d/pinch.d));
+  pinch.mx=p.x; pinch.my=p.y;
   if(!pinch.req) pinch.req=requestAnimationFrame(pinchFrame);
 },{passive:false});
 ['touchend','touchcancel'].forEach(type=>$('wrap').addEventListener(type,e=>{
@@ -1802,7 +1820,11 @@ $('wrap').addEventListener('touchmove',e=>{
    ペンを使っている最中と直後は反応せず、12px動くまでは動かさない。「指・社外ペン」がオンのときは指は書く。 */
 let one=null, glide=0;
 const stopGlide=()=>{ cancelAnimationFrame(glide); glide=0; };
-const scrollByXY=(dx,dy)=>{ $('wrap').scrollLeft+=dx; window.scrollBy(0,dy); };
+let restX=0, restY=0;  /* 1px未満は捨てられるので、貯めてから動かす（ゆっくりでもかくつかない） */
+const scrollByXY=(dx,dy)=>{
+  restX+=dx; restY+=dy; const x=Math.trunc(restX), y=Math.trunc(restY); restX-=x; restY-=y;
+  if(x) $('wrap').scrollLeft+=x; if(y) window.scrollBy(0,y);
+};
 document.addEventListener('touchstart',stopGlide,{capture:true,passive:true});
 $('wrap').addEventListener('touchstart',e=>{
   one=null;
@@ -2738,6 +2760,7 @@ function drawRowPdf(g,s,row,ri,info){
     const cc=cueColor(s,c)||'#0a7cff';
     g.beginPath(); g.arc(x,cy,14,0,Math.PI*2); g.fillStyle='#fff'; g.fill(); g.strokeStyle=cc; g.lineWidth=1.4; g.stroke();
     drawText(g,String(ci.no),x,cy+0.5,15,cc,'center',23);
+    if(c.xf){ const X=x+12, Y=cy-13, r=3.6; drawLine(g,X-r,Y-r,X+r,Y+r,cc,1.5); drawLine(g,X-r,Y+r,X+r,Y-r,cc,1.5); }
     if(c.name) drawText(g,c.name,x+17,cy,12,'#333','left',120);
   });
   let end=-Infinity;
@@ -2976,7 +2999,12 @@ try{ eraseStay=localStorage.getItem(ERASE_KEY)==='1'; }catch(e){}
 try{ locked=localStorage.getItem(LOCK_KEY)==='1'; if(locked) mode=prevMode='pen'; }catch(e){}
 loadLocal().then(()=>{
   renderAll();
-  window.addEventListener('resize',()=>{ applyZoom(); sizeInk(); drawInk(); drawMemos(); });
+  let seenW=window.innerWidth, seenD=window.devicePixelRatio;
+  window.addEventListener('resize',()=>{
+    if(window.innerWidth===seenW && window.devicePixelRatio===seenD) return;
+    seenW=window.innerWidth; seenD=window.devicePixelRatio;
+    applyZoom(); sizeInk(); drawInk(); drawMemos();
+  });
   snapshot('開いたとき');
   checkBackup();
   startCloud();
