@@ -289,6 +289,32 @@ body{background:var(--sky-l)}
 #notice{border-radius:999px}
 </style>
 <button class="btn" id="zoomReset" style="background:#111;color:#fff"></button>
+<style>
+/* 歩く：BPMに合わせてキャラが段の上を進む */
+#walkBtn{position:fixed;left:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:30;background:var(--accent);color:#fff;border-radius:999px;font-weight:700}
+#walkBar{position:fixed;left:0;right:0;bottom:0;z-index:31;background:#fff;border-top:4px solid var(--sky);box-shadow:0 -6px 24px rgba(0,0,0,.18);padding:8px 10px calc(8px + env(safe-area-inset-bottom));display:none;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center}
+body.walking #walkBar{display:flex}
+body.walking #walkBtn{display:none}
+body.walking #zoomReset{bottom:calc(130px + env(safe-area-inset-bottom))}
+body.walking #wrap{padding-bottom:45vh}
+#walkBar .btn{border-radius:999px;background:var(--sky-l);color:var(--navy)}
+#walkBar .btn.main{background:var(--accent);color:#fff;font-weight:700;min-width:120px}
+#walkBar input{width:74px;min-height:44px;border:1px solid #c9cdd4;border-radius:10px;font-size:16px;text-align:center}
+#walkInfo{flex:0 0 100%;text-align:center;font-size:15px;font-weight:700;color:#111;font-variant-numeric:tabular-nums}
+#walker{position:absolute;width:24px;height:32px;margin-left:-12px;top:21px;z-index:4;pointer-events:none}
+.cue.next{animation:walkNext .5s ease-in-out infinite alternate}
+@keyframes walkNext{from{box-shadow:0 0 0 0 #f59e0b}to{box-shadow:0 0 0 6px #f59e0b88}}
+</style>
+<button class="btn" id="walkBtn">▶ 歩く</button>
+<div id="walkBar">
+  <div id="walkInfo"></div>
+  <button class="btn" id="walkHead">⏮ はじめ</button>
+  <button class="btn" id="walkBack">◀ 1拍</button>
+  <button class="btn main" id="walkGo">▶ スタート</button>
+  <button class="btn" id="walkFwd">1拍 ▶</button>
+  <label>BPM <input id="walkBpm" inputmode="decimal" autocomplete="off"></label>
+  <button class="btn" id="walkClose">閉じる</button>
+</div>
 <div class="veil" id="veil"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
 <input type="file" id="fileIn" accept="application/json,.json" hidden>
@@ -3047,6 +3073,106 @@ if(!window.claude && 'serviceWorker' in navigator && /(\.github\.io|^localhost|^
     offlineReady=true; if($('status').textContent==='端末に保存') setStatus('端末に保存');
   }).catch(()=>{});
 }
+
+/* ───────── 歩く（BPMに合わせてキャラが進む）───────── */
+/* 絵は自前の小さな人（帽子にライト）。1拍ごとに足を入れ替える */
+const WALK_SVG=f=>`<svg width="24" height="32" viewBox="0 0 24 32" fill="none" stroke="#1b2a4a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="${f?'M10 23L5 31M14 23l4 7h3':'M10 23l-2 8H5M14 23l5 7'}"/><rect x="6.5" y="13" width="11" height="11" rx="4" fill="#f59e0b"/>
+<circle cx="12" cy="8.5" r="5.5" fill="#fff"/><path d="M6.5 7C7 1 17 1 17.5 7Z" fill="#1b2a4a"/><circle cx="17" cy="5" r="1.8" fill="#fde047" stroke="none"/>
+<path d="M14 10h.01"/></svg>`;
+const walk={on:false,run:false,base:0,t0:0,bpm:0,song:null,beats:[],cues:[],mark:null,el:null,row:null,frame:-1,lock:null,req:0};
+const walkPos=()=>{ const p=walk.base+(walk.run?(performance.now()-walk.t0)*walk.bpm/60000:0); return Math.max(0,Math.min(walk.beats.length-.001,p)); };
+/* 1拍ずつの場所の一覧。画面を描き直したら作り直す */
+function walkBuild(){
+  const s=song();
+  if(walk.song!==s.id){ walkRun(false); walk.song=s.id; walk.base=0; walk.bpm=parseFloat(s.bpm)||0; $('walkBpm').value=s.bpm||''; }
+  walk.mark=document.querySelector('#rows .row');
+  walk.beats=[];
+  shownRows(s).forEach((row,ri)=>{
+    let bar=0;
+    geom(s,row).g.forEach(it=>{
+      const n=it.vis.length; if(!n) return; bar++;
+      for(let k=0;k<n;k++) walk.beats.push({row:row.id,ri,bar,beat:k,x:LEFT+it.x+it.w*k/n,w:it.w/n});
+    });
+  });
+  walk.cues=maLayout(s).cues; walk.frame=-1;
+}
+function walkDraw(){
+  if(!walk.mark?.isConnected || walk.song!==song().id) walkBuild();
+  if(walk.run && walkPos()>=walk.beats.length-.01) walkRun(false);
+  const p=walkPos(), i=Math.floor(p), b=walk.beats[i]; if(!b) return;
+  const rowEl=document.querySelector(`#rows .row[data-row="${b.row}"]`); if(!rowEl) return;
+  if(!walk.el){ walk.el=document.createElement('div'); walk.el.id='walker'; walk.frame=-1; }
+  if(walk.el.parentNode!==rowEl) rowEl.appendChild(walk.el);
+  const f=p-i;
+  walk.el.style.left=(b.x+b.w*f)+'px';
+  walk.el.style.transform=walk.run?`translateY(${-Math.round(Math.sin(f*Math.PI)*4)}px)`:'';
+  if(walk.frame!==i){
+    walk.frame=i; walk.el.innerHTML=WALK_SVG(i%2);
+    const next=walk.cues.find(c=>c.at>i);  /* 次のQ。4拍前から光らせる */
+    document.querySelectorAll('.cue.next').forEach(e=>e.classList.remove('next'));
+    if(next && next.at-i<=4) document.querySelector(`#rows .cue[data-cue="${next.c.id}"]`)?.classList.add('next');
+    $('walkInfo').textContent=walk.bpm>0 ? `${b.ri+1}段目　${b.bar}小節目　${b.beat+1}拍目`+(next?`　｜　次の Q${next.no} まで ${next.at-i}拍`:'') : 'BPMを入れてください';
+    if(walk.run) walkFollow(rowEl,b.row);
+  }
+}
+/* 段が変わったら、その段が上から3割の所に来るように動かす。横は見えなくなりそうなときだけ */
+function walkFollow(rowEl,id){
+  const w=walk.el.getBoundingClientRect(), box=$('wrap').getBoundingClientRect();
+  if(w.right>box.right-60 || w.left<box.left+20) $('wrap').scrollLeft+=w.left-box.left-box.width*.25;
+  if(walk.row===id) return;
+  walk.row=id;
+  const top=$('toolbar').getBoundingClientRect().bottom;
+  window.scrollBy({top:rowEl.getBoundingClientRect().top-top-(innerHeight-top)*.3,behavior:'smooth'});
+}
+function walkTick(){ if(!walk.on) return; walkDraw(); walk.req=requestAnimationFrame(walkTick); }
+function walkRun(run){
+  if(run===walk.run) return;
+  if(run){
+    walk.bpm=parseFloat(song().bpm)||0; if(!(walk.bpm>0)){ walk.frame=-1; $('walkBpm').focus(); return; }
+    if(walk.base>=walk.beats.length-1) walk.base=0;
+    walk.t0=performance.now(); walk.row=null;
+    navigator.wakeLock?.request('screen').then(l=>{ walk.lock=l; if(!walk.run) l.release(); }).catch(()=>{});  /* 歩いている間は画面を消さない */
+  }else{ walk.base=walkPos(); walk.lock?.release().catch(()=>{}); walk.lock=null; }
+  walk.run=run; walk.frame=-1;
+  $('walkGo').textContent=run?'■ 止める':'▶ スタート';
+}
+/* 位置を変える（歩いている間は、そのまま続けて歩く） */
+function walkTo(p){ walk.base=Math.max(0,Math.min(walk.beats.length-1,p)); walk.t0=performance.now(); walk.frame=-1; walk.row=null; }
+function walkOpen(on){
+  walk.on=on; document.body.classList.toggle('walking',on); cancelAnimationFrame(walk.req);
+  if(on){
+    if(sel) lassoClear();
+    walk.mark=null; walk.bpm=parseFloat(song().bpm)||0; $('walkBpm').value=song().bpm||'';
+    walkBuild(); walkTick();
+  }else{ walkRun(false); walk.el?.remove(); document.querySelectorAll('.cue.next').forEach(e=>e.classList.remove('next')); }
+}
+$('walkBtn').onclick=()=>walkOpen(true);
+$('walkClose').onclick=()=>walkOpen(false);
+$('walkGo').onclick=()=>walkRun(!walk.run);
+$('walkHead').onclick=()=>walkTo(0);
+$('walkBack').onclick=()=>walkTo(Math.floor(walkPos())-1);
+$('walkFwd').onclick=()=>walkTo(Math.floor(walkPos())+1);
+$('walkBpm').oninput=e=>{
+  const v=parseFloat(e.target.value)||0;
+  if(v>0){ walk.base=walkPos(); walk.t0=performance.now(); walk.bpm=v; } else { walkRun(false); walk.bpm=0; }
+  const f=$('f_bpm'); f.value=e.target.value; f.dispatchEvent(new Event('input',{bubbles:true}));
+  walk.frame=-1;
+};
+/* 歩く画面の間は、段を触っても何も書かれない。軽く触った拍へキャラが移る */
+let walkDown=null;
+['pointerdown','pointermove','pointerup','pointercancel','click'].forEach(type=>$('wrap').addEventListener(type,e=>{
+  if(!walk.on || !$('score').contains(e.target)) return;
+  e.stopPropagation();
+  if(type==='pointerdown') walkDown={x:e.clientX,y:e.clientY};
+  if(type!=='pointerup' || !walkDown || Math.hypot(e.clientX-walkDown.x,e.clientY-walkDown.y)>10) return;
+  const rowEl=document.elementsFromPoint(e.clientX,e.clientY).find(el=>el.classList.contains('row')); if(!rowEl) return;
+  const r=rowEl.getBoundingClientRect(), x=(e.clientX-r.left)*rowEl.offsetWidth/r.width;
+  let best=-1, far=Infinity;
+  walk.beats.forEach((b,i)=>{ if(b.row!==rowEl.dataset.row) return; const d=Math.abs(x-(b.x+b.w/2)); if(d<far){ far=d; best=i; } });
+  if(best>=0) walkTo(best);
+},true));
+
 }
 </script>
 </body>
