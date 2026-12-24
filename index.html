@@ -304,6 +304,13 @@ body.walking #wrap{padding-bottom:45vh}
 #walkBar.linked #walkHostBox{display:inline}
 #walkBar input#walkHost{width:220px}
 #walkBar.linked #walkGo{display:none}
+#walkBar #walkMark{display:none}
+#walkBar.linked #walkMark{display:inline-block}
+#mkList{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto;margin:8px 0}
+#mkList .btn{display:flex;gap:12px;text-align:left;min-height:48px;align-items:center}
+#mkList .btn.on{background:var(--accent);color:#fff;font-weight:700}
+#mkList .t{width:72px;font-variant-numeric:tabular-nums}
+#mkList .n{flex:1;font-weight:700}
 #walkBar.linked #walkLink{background:var(--accent);color:#fff;font-weight:700}
 #walkInfo{flex:0 0 100%;text-align:center;font-size:15px;font-weight:700;color:#111;font-variant-numeric:tabular-nums}
 #walker{position:absolute;width:24px;height:32px;margin-left:-12px;top:21px;z-index:4;pointer-events:none}
@@ -319,6 +326,7 @@ body.walking #wrap{padding-bottom:45vh}
   <button class="btn" id="walkFwd">1拍 ▶</button>
   <label>BPM <input id="walkBpm" inputmode="decimal" autocomplete="off"></label>
   <button class="btn" id="walkLink">REAPER</button>
+  <button class="btn" id="walkMark">📍 マーカー</button>
   <label id="walkHostBox">Macの名前 <input id="walkHost" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="〇〇.local"></label>
   <button class="btn" id="walkClose">閉じる</button>
 </div>
@@ -3087,7 +3095,7 @@ const WALK_SVG=f=>`<svg width="24" height="32" viewBox="0 0 24 32" fill="none" s
 <path d="${f?'M10 23L5 31M14 23l4 7h3':'M10 23l-2 8H5M14 23l5 7'}"/><rect x="6.5" y="13" width="11" height="11" rx="4" fill="#f59e0b"/>
 <circle cx="12" cy="8.5" r="5.5" fill="#fff"/><path d="M6.5 7C7 1 17 1 17.5 7Z" fill="#1b2a4a"/><circle cx="17" cy="5" r="1.8" fill="#fde047" stroke="none"/>
 <path d="M14 10h.01"/></svg>`;
-const walk={on:false,run:false,base:0,t0:0,bpm:0,song:null,beats:[],cues:[],mark:null,el:null,row:null,frame:-1,lock:null,req:0,link:false,got:null,seq:0,note:''};
+const walk={on:false,run:false,base:0,t0:0,bpm:0,song:null,beats:[],cues:[],mark:null,el:null,row:null,frame:-1,lock:null,req:0,link:false,got:null,seq:0,note:'',marks:null,marksAt:0,auto:null};
 /* REAPERの今の秒。問い合わせの間は時計で進める */
 const linkSec=()=>{ const k=walk.got; return k.pos+(k.playing?Math.min(2,(performance.now()-k.at)/1000):0); };
 const linkRaw=()=>(linkSec()-(song().reaperAt||0))*walk.bpm/60;  /* 曲の頭を0とした拍。頭の前はマイナス */
@@ -3162,6 +3170,69 @@ function walkTo(p){
 /* REAPER連携：Macの中継ツールに再生位置を聞き続ける */
 const HOST_KEY='hakofu_reaper_host';
 const linkUrl=()=>{ const h=$('walkHost').value.trim(); if(!h) return ''; return (h.includes('://')?h:`https://${h.includes(':')?h:h+':8443'}`)+'/pos'; };
+/* REAPERのマーカー。曲に結びつけておくと、頭合わせがいらず、再生中の曲に自動で切り替わる（s.reaperMark は任意の項目） */
+const sameShow=()=>showSongs(showOf(song()));
+const markStart=s=>Math.min(s.reaperMark.pos,s.reaperAt??s.reaperMark.pos);
+function markTarget(pos){
+  let best=null;
+  sameShow().forEach(s=>{ if(s.reaperMark && markStart(s)<=pos+.05 && (!best || markStart(s)>markStart(best))) best=s; });
+  return best;
+}
+/* マーカーを打ち直したら追いかける（手で合わせたずれは残す） */
+function marksFollow(list){
+  sameShow().forEach(s=>{
+    const k=s.reaperMark; if(!k) return;
+    const named=k.name ? list.filter(m=>m.name===k.name) : [];
+    const m=list.find(m=>m.kind===k.kind && m.id===k.id && m.name===k.name) || (named.length===1?named[0]:null)
+      || list.find(m=>m.kind===k.kind && m.id===k.id && Math.abs(m.pos-k.pos)<.05);
+    if(!m || (m.pos===k.pos && m.name===k.name && m.id===k.id && m.kind===k.kind)) return;
+    s.reaperAt=Math.round(((s.reaperAt??k.pos)+m.pos-k.pos)*1000)/1000;
+    s.reaperMark={kind:m.kind,id:m.id,name:m.name,pos:m.pos}; touch('song',s.id); touch('meta','x');
+  });
+}
+async function marksLoad(){
+  walk.marksAt=performance.now();
+  const seq=walk.seq, ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),1500);
+  try{
+    const d=await (await fetch(linkUrl().replace(/\/pos$/,'/markers'),{cache:'no-store',signal:ctl.signal})).json();
+    if(seq===walk.seq && d.ok){ walk.marks=d.markers; marksFollow(d.markers); }
+  }catch(e){ if(seq===walk.seq) walk.marks=null; }  /* 中継ツールが古いと一覧がない */
+  finally{ clearTimeout(timer); }
+}
+/* 再生位置が別の曲の範囲に入ったときだけ切り替える（手で選んだ曲は、次の範囲に入るまでそのまま） */
+function markSwitch(){
+  if(sheetOpen || !walk.got) return;
+  const t=markTarget(linkSec()); if(!t || t.id===walk.auto) return;
+  walk.auto=t.id;
+  if(t.id===currentId) return;
+  currentId=t.id; saveLocal(); renderAll(); walk.row=null; walk.frame=-1;
+}
+const clockText=sec=>{ const t=Math.floor(Math.abs(sec)), h=Math.floor(t/3600), m=Math.floor(t/60)%60, p=n=>String(n).padStart(2,'0'); return (sec<0?'-':'')+(h?h+':'+p(m):m)+':'+p(t%60); };
+const mkSongName=s=>[s.mNo,s.title].filter(Boolean).join(' ')||'（名前なしの曲）';
+async function openMarks(){
+  if(!walk.got) return;
+  await marksLoad();
+  if(!walk.link) return;
+  const list=walk.marks, cur=song(), same=(k,m)=>k && k.kind===m.kind && k.id===m.id;
+  openSheet(`<h3>「${esc(mkSongName(cur))}」の頭のマーカー</h3>`+
+    (!list ? '<p>マーカーを読めません。Macの起動.commandを開き直してください。</p>'
+     : !list.length ? '<p>REAPERにマーカーがありません。曲の頭で M キーを押すと打てます。</p>'
+     : '<div id="mkList">'+list.map((m,i)=>{
+        const used=sameShow().filter(s=>same(s.reaperMark,m)).map(mkSongName).join('、');
+        return `<button class="btn${same(cur.reaperMark,m)?' on':''}" data-mk="${i}"><span class="t">${clockText(m.pos)}</span><span class="n">${esc(m.name||(m.kind==='R'?'リージョン ':'マーカー ')+m.id)}</span><span>${esc(used)}</span></button>`;
+      }).join('')+'</div>')+
+    '<div class="acts">'+(cur.reaperMark?'<button class="btn" id="mkOff">結びつきを外す</button>':'')+'<button class="btn" id="mkClose">閉じる</button></div>',
+  sh=>{
+    const done=()=>{ walk.auto=markTarget(linkSec())?.id||null; walk.frame=-1; walk.row=null; closeSheet(false); };
+    sh.querySelectorAll('[data-mk]').forEach(b=>b.onclick=()=>{
+      const m=list[+b.dataset.mk];
+      sameShow().forEach(s=>{ if(s!==cur && same(s.reaperMark,m)){ delete s.reaperMark; delete s.reaperAt; touch('song',s.id); } });
+      cur.reaperMark={kind:m.kind,id:m.id,name:m.name,pos:m.pos}; cur.reaperAt=m.pos; saveSong(); done();
+    });
+    if(sh.querySelector('#mkOff')) sh.querySelector('#mkOff').onclick=()=>{ delete cur.reaperMark; saveSong(); done(); };
+    sh.querySelector('#mkClose').onclick=()=>closeSheet(false);
+  });
+}
 async function walkPoll(seq){
   while(walk.link && walk.on && seq===walk.seq){
     let wait=150; const url=linkUrl();
@@ -3172,13 +3243,16 @@ async function walkPoll(seq){
       if(seq!==walk.seq) return;
       if(!d.ok) throw 0;
       walk.got={pos:d.pos,playing:d.playing,at:(sent+performance.now())/2};
+      if(performance.now()-walk.marksAt>2000) await marksLoad();
+      if(seq!==walk.seq) return;
+      markSwitch();
     }catch(e){ if(seq!==walk.seq) return; walk.got=null; wait=1000; }
     await new Promise(r=>setTimeout(r,wait));
   }
 }
 function walkLinkSet(on){
   walkRun(false); if(!on && walk.link && walk.got) walk.base=walkPos();
-  walk.link=on; walk.got=null; walk.frame=-1; walk.row=null; walk.seq++;
+  walk.link=on; walk.got=null; walk.frame=-1; walk.row=null; walk.seq++; walk.marks=null; walk.marksAt=0; walk.auto=null;
   $('walkBar').classList.toggle('linked',on);
   $('walkHead').textContent=on?'⏮ 今を曲の頭に':'⏮ はじめ';
   walk.lock?.release().catch(()=>{}); walk.lock=null;
@@ -3198,7 +3272,9 @@ function walkOpen(on){
 $('walkBtn').onclick=()=>walkOpen(true);
 $('walkClose').onclick=()=>walkOpen(false);
 $('walkGo').onclick=()=>walkRun(!walk.run);
-$('walkHead').onclick=()=>walkTo(0);
+/* 手で「今を曲の頭に」したときは、マーカーとの結びつきを外す */
+$('walkHead').onclick=()=>{ if(walk.link && walk.got && walk.bpm>0) delete song().reaperMark; walkTo(0); };
+$('walkMark').onclick=openMarks;
 $('walkLink').onclick=()=>walkLinkSet(!walk.link);
 if(window.claude) $('walkLink').style.display='none';  /* Claude版は外と通信できないので出さない */
 $('walkHost').value=localStorage.getItem(HOST_KEY)||'';
