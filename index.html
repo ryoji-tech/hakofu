@@ -159,8 +159,9 @@ input.sec{font-size:16px;text-align:center;color:#111;cursor:text}
 .cue.long{font-size:9.5px}
 .cue.drag{background:var(--hl);z-index:5}
 /* 段の線の下に置く印（v や W）。Qの下から次のQまでの印が、そのQのネームになる */
-.mark{position:absolute;top:50px;font-size:15px;font-weight:700;line-height:20px;color:#111;white-space:nowrap;pointer-events:none;z-index:2}
+.mark{position:absolute;top:53px;font-size:12.5px;font-weight:700;line-height:14px;color:#111;white-space:nowrap;pointer-events:none;z-index:2}
 .score.m-erase .mark{pointer-events:auto}
+.mark.long{font-size:9.5px;letter-spacing:-.2px}  /* BRE・STOP などは、重ならないように小さく */
 .mark.far{color:#a0a6b0}  /* Qから遠く、ネームに入らない印 */
 #markOpts{min-width:0;flex-shrink:1;flex-wrap:wrap}  /* 印が多いので、入りきらないときは折り返して全部見せる */
 #markOpts .tb{padding:0 7px;min-width:34px;flex:0 0 auto}
@@ -506,7 +507,7 @@ function renderRows(){
     });
     (row.marks||[]).forEach(k=>{
       const it=byId[k.barId]; if(!it || !it.vis.includes(k.beat)) return;
-      h+=`<span class="mark${usedMarks.has(k.id)?'':' far'}" data-cue="${k.id}" style="left:${cueX(it,k.beat)-MARK_IN}px">${esc(k.t)}</span>`;
+      h+=`<span class="mark${usedMarks.has(k.id)?'':' far'}${k.t.length>2?' long':''}" data-cue="${k.id}" style="left:${cueX(it,k.beat)-MARK_IN}px">${esc(k.t)}</span>`;
     });
     row.bars.forEach(b=>{ if(b.note && !byId[b.id].hide){ const it=byId[b.id]; h+=`<span class="note" style="left:${LEFT+it.x+2}px">${esc(b.note)}</span>`; } });
     return h+'</div>';
@@ -2772,7 +2773,7 @@ function drawRowPdf(g,s,row,ri,info){
   (row.marks||[]).filter(k=>byId[k.barId]?.vis.includes(k.beat))
     .map(k=>({t:k.t,x:cueX(byId[k.barId],k.beat)-MARK_IN})).sort((a,b)=>a.x-b.x).forEach(k=>{
     const x=Math.max(k.x,end+MARK_GAP);
-    drawText(g,k.t,x,y+9,13,'#000','left',60,true);
+    drawText(g,k.t,x,y+9,k.t.length>2?9:11.5,'#000','left',60,true);
     end=x+Math.min(60,g.measureText(k.t).width);
   });
 }
